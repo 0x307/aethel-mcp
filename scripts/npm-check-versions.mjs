@@ -53,6 +53,13 @@ const s = mcp.mcpServers?.["0x307"];
 expect("plugin .mcp.json command", s?.command, "npx");
 expect("plugin .mcp.json args", JSON.stringify(s?.args), JSON.stringify(["-y", `@0x307/aethel-mcp@${version}`]));
 
+const server = json("server.json");
+expect("server.json version", server.version);
+expect("server.json name matches npm mcpName", server.name, main.mcpName);
+expect("server.json npm identifier", server.packages?.[0]?.identifier, main.name);
+expect("server.json npm version", server.packages?.[0]?.version);
+if ((server.description ?? "").length > 100) problems.push("server.json description is over 100 characters");
+
 if (problems.length) {
   console.error(`version check failed (crate version ${version}):`);
   for (const p of problems) console.error(`  ${p}`);

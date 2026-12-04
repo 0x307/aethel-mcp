@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.0x307/aethel-mcp",
+  "title": "0x307 crate tools",
+  "description": "Try the 0x307 post-quantum crates: identities, ML-DSA signing, X-Wing sealed boxes, delegation.",
+  "websiteUrl": "https://github.com/0x307/aethel-mcp",
+  "repository": {
+    "url": "https://github.com/0x307/aethel-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@0x307/aethel-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

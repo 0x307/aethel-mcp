@@ -11,7 +11,7 @@ The tools are cryptography, not cryptocurrency. The plugin has no payments, no w
 ## What this plugin runs
 
 - One local program, `aethel-mcp`, started over stdio by Claude with `npx -y @0x307/aethel-mcp@0.1.0`.
-- npm downloads that exact version, a small launcher plus a prebuilt binary for your platform (Windows x64, macOS arm64 or x64, Linux x64), the first time it runs. After that it runs from npm's cache.
+- npm downloads that exact version, a small launcher plus a prebuilt binary for your platform (Windows x64 or Linux x64; macOS binaries are not published yet, see Platforms), the first time it runs. After that it runs from npm's cache.
 - The server makes no network requests of its own. It does not phone home, collect telemetry or fetch instructions. The only download is the one npm makes to install the package.
 - Keys are created and held in the server's memory only. Nothing is written to disk, and every key is gone when the server exits.
 - Nothing leaves your machine. Tools return handles and public material; no tool takes or returns a private key, a seed or a raw shared secret.
@@ -30,9 +30,15 @@ The tools are cryptography, not cryptocurrency. The plugin has no payments, no w
 
 ## Support and privacy
 
-- Support: SUPPORT_CONTACT_TBD
-- Privacy: PRIVACY_URL_TBD (the plugin collects no data and makes no network requests)
+- Support: https://github.com/0x307/aethel-mcp/issues
+- Privacy: https://github.com/0x307/aethel-mcp/blob/main/PRIVACY.md (the plugin collects no data and makes no network requests)
 
 ## License
 
 Apache-2.0. See `LICENSE`.
+
+## Platforms
+
+- **Windows x64:** tested.
+- **Linux x64 (glibc):** tested.
+- **macOS (Apple Silicon and Intel):** not published yet, because we have no macOS build machine. You can build from source with `cargo install aethel-mcp` (Rust 1.95 or newer). We are looking for a volunteer to test on macOS: please open an issue at https://github.com/0x307/aethel-mcp/issues.

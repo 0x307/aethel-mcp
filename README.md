@@ -17,7 +17,7 @@ Tools take and return an opaque handle (for example `key-3f9a1c0b7d42`) plus pub
 ## What this plugin runs
 
 - One local program, `aethel-mcp`, started over stdio by Claude with `npx -y @0x307/aethel-mcp@0.1.0`.
-- npm downloads that exact version, a small launcher plus a prebuilt binary for your platform (Windows x64, macOS arm64 or x64, Linux x64), the first time it runs.
+- npm downloads that exact version, a small launcher plus a prebuilt binary for your platform (Windows x64 or Linux x64; macOS binaries are not published yet, see Platforms), the first time it runs.
 - The server makes no network requests of its own. The only download is the one npm makes to install the package.
 - Keys are in memory only, and nothing leaves your machine.
 - The tools are cryptography, not cryptocurrency. There are no payments, wallets or transfers.
@@ -52,8 +52,8 @@ Until it is published, from a checkout: `cargo install --path .`. Then change `p
 
 ## Support and privacy
 
-- Support: SUPPORT_CONTACT_TBD
-- Privacy: PRIVACY_URL_TBD (the server collects no data and makes no network requests)
+- Support: https://github.com/0x307/aethel-mcp/issues
+- Privacy: [PRIVACY.md](PRIVACY.md) (the server collects no data and makes no network requests)
 
 ## Tools
 
@@ -92,4 +92,10 @@ Also run `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and `c
 
 ## npm packages
 
-The plugin runs the server from npm. `npm/aethel-mcp` is the main package `@0x307/aethel-mcp`: a plain Node launcher (`bin/aethel-mcp.js`) that finds the binary in one of four platform packages, `@0x307/aethel-mcp-win32-x64`, `-darwin-arm64`, `-darwin-x64` and `-linux-x64`, which it lists as optional dependencies pinned to the same exact version. The crate version in `Cargo.toml` is the only version; `node scripts/npm-check-versions.mjs` checks that every package, pin and the plugin agree. Binaries are never committed: build one (`cargo build --release`, or `scripts/build-macos.sh` and `scripts/build-linux.sh` on those systems), stage it with `node scripts/npm-stage.mjs <binary> <platform>`, then `npm pack` each package folder.
+The plugin runs the server from npm. `npm/aethel-mcp` is the main package `@0x307/aethel-mcp`: a plain Node launcher (`bin/aethel-mcp.js`) that finds the binary in a platform package, `@0x307/aethel-mcp-win32-x64` or `@0x307/aethel-mcp-linux-x64`, which it lists as optional dependencies pinned to the same exact version. The crate version in `Cargo.toml` is the only version; `node scripts/npm-check-versions.mjs` checks that every package, pin and the plugin agree. Binaries are never committed: build one (`cargo build --release`, or `scripts/build-macos.sh` and `scripts/build-linux.sh` on those systems), stage it with `node scripts/npm-stage.mjs <binary> <platform>`, then `npm pack` each package folder. The macOS packages wait in `npm/platforms-pending/` until a macOS build exists; move a folder back to `npm/platforms/` and add it to the launcher table and `optionalDependencies` to publish it.
+
+## Platforms
+
+- **Windows x64:** tested.
+- **Linux x64 (glibc):** tested.
+- **macOS (Apple Silicon and Intel):** not published yet, because we have no macOS build machine. You can build from source with `cargo install aethel-mcp` (Rust 1.95 or newer). We are looking for a volunteer to test on macOS: please open an issue at https://github.com/0x307/aethel-mcp/issues.

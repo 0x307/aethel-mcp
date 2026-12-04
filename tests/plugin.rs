@@ -18,11 +18,21 @@ fn plugin_files_are_consistent() {
         "entry and manifest names must match"
     );
     assert_eq!(entry["source"], "./0x307");
-    // The server the plugin launches is this crate's binary.
+    // The server the plugin launches is this crate's npm package, pinned to
+    // this crate's exact version.
+    assert_eq!(mcp["mcpServers"]["0x307"]["command"], "npx");
     assert_eq!(
-        mcp["mcpServers"]["0x307"]["command"],
-        env!("CARGO_PKG_NAME")
+        mcp["mcpServers"]["0x307"]["args"],
+        serde_json::json!([
+            "-y",
+            format!(
+                "@0x307/{}@{}",
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION")
+            )
+        ])
     );
+    assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
     let skill = std::fs::read_to_string(format!(
         "{}/plugin/0x307/skills/crate-tools/SKILL.md",
         env!("CARGO_MANIFEST_DIR")

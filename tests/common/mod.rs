@@ -134,3 +134,152 @@ impl Drop for Session {
         let _ = std::fs::remove_file(&self.secrets_file);
     }
 }
+
+/// Drive every tool at least once, including refusals. All outputs are kept in `s.outputs`.
+pub fn full_session(s: &mut Session) {
+    s.data("identity_info", json!({}));
+    let a = s.data("create_identity", json!({}));
+    let b = s.data("create_identity", json!({}));
+    let (ha, hb) = (
+        a["handle"].as_str().unwrap().to_string(),
+        b["handle"].as_str().unwrap().to_string(),
+    );
+    let pk = a["public_identity"]["public_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let proj = s.data(
+        "project_identity",
+        json!({"handle": ha, "context": "session-1"}),
+    );
+    let projection = proj["projection"].as_str().unwrap().to_string();
+    let sig = s.data(
+        "sign_with_purpose",
+        json!({"handle": ha, "purpose": "PLP_PRESENT_V1", "message_b64u": projection}),
+    );
+    s.data(
+        "verify_projection",
+        json!({"projection": projection, "context": "session-1", "signature": sig["signature"], "public_key": pk}),
+    );
+    s.call(
+        "sign_with_purpose",
+        json!({"handle": ha, "purpose": "nope", "message": "x"}),
+    );
+    let enc = s.data(
+        "sealed_box_encrypt",
+        json!({"recipient_handle": ha, "message": "hello"}),
+    );
+    s.data(
+        "sealed_box_decrypt",
+        json!({"handle": ha, "sealed_box": enc["sealed_box"]}),
+    );
+    s.call(
+        "sealed_box_decrypt",
+        json!({"handle": hb, "sealed_box": enc["sealed_box"]}),
+    );
+    let d = s.data(
+        "delegate",
+        json!({"owner_handle": ha, "agent_handle": hb, "audience": "aud", "actions": ["pay"], "max_per_invocation": 5}),
+    );
+    s.data(
+        "verify_delegation",
+        json!({"delegation": d["delegation"], "audience": "aud", "action": "pay", "amount": 1, "owner_handle": ha, "agent_handle": hb}),
+    );
+    s.data(
+        "verify_delegation",
+        json!({"delegation": d["delegation"], "audience": "aud", "action": "pay", "amount": 6, "owner_handle": ha, "agent_handle": hb}),
+    );
+}
+
+/// Every tool, for coverage checks.
+pub const ALL_TOOLS: [&str; 9] = [
+    "identity_info",
+    "create_identity",
+    "project_identity",
+    "sign_with_purpose",
+    "verify_projection",
+    "sealed_box_encrypt",
+    "sealed_box_decrypt",
+    "delegate",
+    "verify_delegation",
+];
+
+/// True if a tool result carries the exact label in its structured content and its text content.
+pub fn has_label(result: &Value) -> bool {
+    let structured = result["structuredContent"]["label"] == LABEL;
+    let text = result["content"]
+        .as_array()
+        .map(|c| {
+            c.iter()
+                .any(|x| x["text"].as_str().is_some_and(|t| t.contains(LABEL)))
+        })
+        .unwrap_or(false);
+    structured && text
+}
+
+/// Every encoding in which a secret could leak. Full secret plus its first 15 bytes
+/// (15 bytes is a whole number of base64 groups, so the prefix has no padding).
+pub fn encodings(secret: &[u8]) -> Vec<(String, String)> {
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+    use base64::Engine;
+    let mut out = Vec::new();
+    let mut add = |what: &str, b: &[u8]| {
+        let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+        out.push((format!("{what} hex"), hex.clone()));
+        out.push((format!("{what} HEX"), hex.to_uppercase()));
+        out.push((format!("{what} base64"), STANDARD.encode(b)));
+        out.push((format!("{what} base64 nopad"), STANDARD_NO_PAD.encode(b)));
+        out.push((format!("{what} base64url"), URL_SAFE.encode(b)));
+        out.push((format!("{what} base64url nopad"), URL_SAFE_NO_PAD.encode(b)));
+        let nums: Vec<String> = b.iter().map(|x| x.to_string()).collect();
+        out.push((
+            format!("{what} json array"),
+            format!("[{}]", nums.join(",")),
+        ));
+        out.push((
+            format!("{what} json array spaced"),
+            format!("[{}]", nums.join(", ")),
+        ));
+    };
+    add("full", secret);
+    if secret.len() > 15 {
+        add("prefix15", &secret[..15]);
+    }
+    out
+}
+
+/// Scan outputs for any held secret in any encoding. Returns one finding per hit.
+pub fn scan_for_secrets(outputs: &[Value], secrets: &[Vec<u8>]) -> Vec<String> {
+    let mut findings = Vec::new();
+    for (i, o) in outputs.iter().enumerate() {
+        let text = o.to_string();
+        for (j, secret) in secrets.iter().enumerate() {
+            for (how, needle) in encodings(secret) {
+                if text.contains(&needle) {
+                    findings.push(format!("output {i} contains secret {j} as {how}"));
+                }
+            }
+        }
+    }
+    findings
+}
+
+/// JSON keys anywhere in an output that name a secret.
+pub fn secret_key_names(v: &Value, found: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                let l = k.to_lowercase();
+                if ["secret", "private", "seed", "sk", "decapsulation"]
+                    .iter()
+                    .any(|bad| l == *bad || l.contains(bad) && *bad != "sk")
+                {
+                    found.push(k.clone());
+                }
+                secret_key_names(x, found);
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| secret_key_names(x, found)),
+        _ => {}
+    }
+}

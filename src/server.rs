@@ -222,6 +222,82 @@ pub struct OpenParams {
     pub aad: Option<String>,
 }
 
+fn algo_delegation() -> Value {
+    json!({
+        "delegation": "aethel-auth 0.4.0 delegation v1: bounded authority granted by an owner key to an agent key for one audience",
+        "signature": "ML-DSA-65 (FIPS 204), purpose aethel-auth/delegation/v1, signed inside the aethel-sdk embedded component",
+        "verification": "aethel-auth 0.4.0 authorise (native Rust, public data only)",
+    })
+}
+
+/// Longest delegation this tool will issue.
+const MAX_DELEGATION_SECS: u64 = 30 * 24 * 3600;
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn auth_reason(e: &aethel_auth::AuthError) -> String {
+    use aethel_auth::AuthError as E;
+    match e {
+        E::AudienceMismatch => "the delegation is for a different audience",
+        E::Expired => "the delegation has expired",
+        E::StaleOrFutureProof => "the delegation is not yet valid, or its window does not cover now",
+        E::BadSignature => "the delegation's signature does not verify (altered, or not signed by the stated owner)",
+        E::NotDelegated => "the request is outside what was delegated: wrong agent, action not listed, or amount over the per-invocation bound",
+        E::NotAuthorised => "the delegation was not issued by the owner you named",
+        E::Revoked => "the owner or agent key is revoked",
+        E::Malformed => "the delegation could not be parsed",
+        _ => "refused",
+    }
+    .to_string()
+}
+
+/// Parameters for `delegate`.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct DelegateParams {
+    /// Handle of the owner who grants authority.
+    pub owner_handle: String,
+    /// Handle of the agent that receives authority. Give this or agent_public_key.
+    pub agent_handle: Option<String>,
+    /// Agent public key as a Multikey. Give this or agent_handle.
+    pub agent_public_key: Option<String>,
+    /// The relying party this delegation is for, for example a service URL.
+    pub audience: String,
+    /// Actions the agent may take, for example ["transfer"]. The server only checks membership.
+    pub actions: Vec<String>,
+    /// Largest amount allowed in a single request. Without it, any request that carries an amount is refused.
+    pub max_per_invocation: Option<u64>,
+    /// How long the delegation lasts, in seconds from now. Default 3600, at most 30 days.
+    pub valid_for_secs: Option<u64>,
+}
+
+/// Parameters for `verify_delegation`.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct VerifyDelegationParams {
+    /// Delegation bytes, base64url, as returned by delegate.
+    pub delegation: String,
+    /// The audience you are checking for.
+    pub audience: String,
+    /// The action the agent is attempting.
+    pub action: String,
+    /// The amount in the request, if any.
+    pub amount: Option<u64>,
+    /// Owner you recognise, by handle. Give this or owner_public_key.
+    pub owner_handle: Option<String>,
+    /// Owner you recognise, as a Multikey. Give this or owner_handle.
+    pub owner_public_key: Option<String>,
+    /// The agent making the request, by handle. Give this or agent_public_key.
+    pub agent_handle: Option<String>,
+    /// The agent making the request, as a Multikey. Give this or agent_handle.
+    pub agent_public_key: Option<String>,
+    /// Check as of this Unix time instead of now.
+    pub now_unix: Option<u64>,
+}
+
 #[tool_router]
 impl Server {
     /// Build a server over a key store.
@@ -649,6 +725,173 @@ impl Server {
             }
             Some(Err(e)) => refuse(tool, algo_seal(), &limits, &e),
             None => refuse(tool, algo_seal(), &limits, "decryption did not run"),
+        }
+    }
+    #[tool(
+        name = "delegate",
+        description = "An owner handle grants an agent bounded authority (aethel-auth delegation): a list of allowed actions, an optional per-request amount ceiling, an audience, and an expiry. Returns the signed delegation."
+    )]
+    fn delegate(&self, Parameters(p): Parameters<DelegateParams>) -> CallToolResult {
+        let tool = "delegate";
+        let limits = [LIMIT_MEMORY_ONLY, LIMIT_TIMING];
+        if p.actions.is_empty() || p.actions.iter().any(|a| a.is_empty()) {
+            return refuse(
+                tool,
+                algo_delegation(),
+                &limits,
+                "actions must be a non-empty list of non-empty strings",
+            );
+        }
+        let valid_for = p.valid_for_secs.unwrap_or(3600);
+        if valid_for == 0 || valid_for > MAX_DELEGATION_SECS {
+            return refuse(
+                tool,
+                algo_delegation(),
+                &limits,
+                "valid_for_secs must be between 1 and 2592000 (30 days)",
+            );
+        }
+        let agent_pk = match self.resolve_public_key(&p.agent_handle, &p.agent_public_key) {
+            Ok(k) => k,
+            Err(e) => return refuse(tool, algo_delegation(), &limits, &format!("agent: {e}")),
+        };
+        let purpose = match aethel_sdk::Purpose::registered().map(|r| {
+            r.iter()
+                .find(|x| x.as_bytes() == aethel_auth::purposes::AUTH_DELEGATION_V1)
+                .cloned()
+        }) {
+            Ok(Some(x)) => x,
+            _ => {
+                return refuse(
+                    tool,
+                    algo_delegation(),
+                    &limits,
+                    "aethel-auth delegation purpose is not in the component's registry",
+                )
+            }
+        };
+        let now = now_unix();
+        let mut result: Option<Res<aethel_auth::Delegation>> = None;
+        let found = self.store.with_entry(&p.owner_handle, &mut |e| {
+            let mut d = aethel_auth::Delegation {
+                principal_key: e.identity.public_key().to_vec(),
+                delegate_key: agent_pk.clone(),
+                audience: p.audience.as_bytes().to_vec(),
+                bounds: aethel_auth::Bounds {
+                    actions: p.actions.iter().map(|a| a.as_bytes().to_vec()).collect(),
+                    max_per_invocation: p.max_per_invocation.map(u128::from),
+                    ..Default::default()
+                },
+                not_before: now,
+                expires_at: now + valid_for,
+                signature: Vec::new(),
+            };
+            result = Some(
+                match e.identity.sign_with_purpose(&purpose, &d.signing_input()) {
+                    Ok(sig) => {
+                        d.signature = sig;
+                        Ok(d)
+                    }
+                    Err(err) => Err(format!("signing failed: {err}")),
+                },
+            );
+        });
+        if !found {
+            return refuse(
+                tool,
+                algo_delegation(),
+                &limits,
+                &format!("unknown owner_handle {:?}", p.owner_handle),
+            );
+        }
+        match result {
+            Some(Ok(d)) => done(
+                tool,
+                algo_delegation(),
+                &limits,
+                json!({
+                    "delegation": b64u(&d.to_bytes()),
+                    "delegation_id": hex(&d.id()),
+                    "owner_public_key_fingerprint": fingerprint(&d.principal_key),
+                    "agent_public_key_fingerprint": fingerprint(&d.delegate_key),
+                    "audience": p.audience,
+                    "actions": p.actions,
+                    "max_per_invocation": p.max_per_invocation,
+                    "not_before_unix": d.not_before,
+                    "expires_at_unix": d.expires_at,
+                }),
+            ),
+            Some(Err(e)) => refuse(tool, algo_delegation(), &limits, &e),
+            None => refuse(tool, algo_delegation(), &limits, "delegation did not run"),
+        }
+    }
+
+    #[tool(
+        name = "verify_delegation",
+        description = "Check a delegation for a request: the owner you recognise signed it, it is live and for this audience, and this agent may take this action at this amount. Returns authorised or refused with the reason, plus any obligations left to the relying party."
+    )]
+    fn verify_delegation(
+        &self,
+        Parameters(p): Parameters<VerifyDelegationParams>,
+    ) -> CallToolResult {
+        let tool = "verify_delegation";
+        let limits: [&str; 0] = [];
+        let bytes = match unb64u(&p.delegation) {
+            Ok(b) => b,
+            Err(e) => {
+                return refuse(
+                    tool,
+                    algo_delegation(),
+                    &limits,
+                    &format!("delegation: {e}"),
+                )
+            }
+        };
+        let owner = match self.resolve_public_key(&p.owner_handle, &p.owner_public_key) {
+            Ok(k) => k,
+            Err(e) => return refuse(tool, algo_delegation(), &limits, &format!("owner: {e}")),
+        };
+        let agent = match self.resolve_public_key(&p.agent_handle, &p.agent_public_key) {
+            Ok(k) => k,
+            Err(e) => return refuse(tool, algo_delegation(), &limits, &format!("agent: {e}")),
+        };
+        let verdict = |authorised: bool, reason: &str, extra: Value| {
+            let mut data = json!({"authorised": authorised, "reason": reason});
+            if let (Value::Object(d), Value::Object(x)) = (&mut data, extra) {
+                d.extend(x);
+            }
+            done(tool, algo_delegation(), &limits, data)
+        };
+        let delegation = match aethel_auth::Delegation::from_bytes(&bytes) {
+            Ok(d) => d,
+            Err(e) => return verdict(false, &auth_reason(&e), json!({})),
+        };
+        let no_keys: Vec<Vec<u8>> = Vec::new();
+        let no_delegations: Vec<[u8; 32]> = Vec::new();
+        match aethel_auth::authorise(
+            &delegation,
+            p.audience.as_bytes(),
+            &[owner],
+            &no_keys,
+            &no_delegations,
+            &agent,
+            p.action.as_bytes(),
+            p.amount.map(u128::from),
+            p.now_unix.unwrap_or_else(now_unix),
+        ) {
+            Ok(ob) => verdict(
+                true,
+                "authorised",
+                json!({
+                    "delegation_id": hex(&delegation.id()),
+                    "obligations": {
+                        "cumulative_ceiling": ob.cumulative_ceiling.map(|c| c.to_string()),
+                        "window_secs": ob.window_secs,
+                        "human_approval_required": ob.human_approval_required,
+                    },
+                }),
+            ),
+            Err(e) => verdict(false, &auth_reason(&e), json!({})),
         }
     }
 }

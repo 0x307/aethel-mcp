@@ -201,3 +201,95 @@ fn sealed_box_round_trip_and_wrong_handle() {
     assert_eq!(dec2["plaintext_encoding"], "base64url");
     assert_eq!(dec2["plaintext"], "__4");
 }
+
+#[test]
+fn delegation_round_trip_and_bounds() {
+    let mut s = Session::start();
+    let owner = s.data("create_identity", json!({}));
+    let agent = s.data("create_identity", json!({}));
+    let stranger = s.data("create_identity", json!({}));
+    let (oh, ah, sh) = (
+        owner["handle"].as_str().unwrap(),
+        agent["handle"].as_str().unwrap(),
+        stranger["handle"].as_str().unwrap(),
+    );
+    let d = s.data(
+        "delegate",
+        json!({"owner_handle": oh, "agent_handle": ah, "audience": "https://seller.example",
+               "actions": ["transfer"], "max_per_invocation": 100}),
+    );
+    assert_labelled(&d);
+    let del = d["delegation"].as_str().unwrap().to_string();
+
+    let check = |s: &mut Session, over: serde_json::Value| {
+        let mut args = json!({"delegation": del, "audience": "https://seller.example", "action": "transfer",
+            "amount": 50, "owner_handle": oh, "agent_handle": ah});
+        for (k, v) in over.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        s.data("verify_delegation", args)
+    };
+
+    let ok = check(&mut s, json!({}));
+    assert_labelled(&ok);
+    assert_eq!(ok["authorised"], true, "{ok}");
+    assert_eq!(ok["obligations"]["human_approval_required"], false);
+
+    // Beyond the bound.
+    let over = check(&mut s, json!({"amount": 101}));
+    assert_eq!(over["authorised"], false);
+    assert!(over["reason"]
+        .as_str()
+        .unwrap()
+        .contains("outside what was delegated"));
+    // At the bound still fine.
+    assert_eq!(check(&mut s, json!({"amount": 100}))["authorised"], true);
+    // Wrong action, wrong agent, wrong audience, unrecognised owner.
+    assert_eq!(
+        check(&mut s, json!({"action": "withdraw"}))["authorised"],
+        false
+    );
+    assert_eq!(
+        check(&mut s, json!({"agent_handle": sh}))["authorised"],
+        false
+    );
+    assert_eq!(
+        check(&mut s, json!({"audience": "https://other.example"}))["authorised"],
+        false
+    );
+    assert_eq!(
+        check(&mut s, json!({"owner_handle": sh}))["authorised"],
+        false
+    );
+    // Expired: check far in the future.
+    let late = check(&mut s, json!({"now_unix": 4_000_000_000u64}));
+    assert_eq!(late["authorised"], false);
+    // No amount while an amount ceiling is set: refused.
+    let mut args = json!({"delegation": del, "audience": "https://seller.example", "action": "transfer",
+        "owner_handle": oh, "agent_handle": ah});
+    assert_eq!(
+        s.data("verify_delegation", args.clone())["authorised"],
+        false
+    );
+    args["amount"] = json!(1);
+    assert_eq!(s.data("verify_delegation", args)["authorised"], true);
+
+    // A tampered delegation is refused.
+    let mut raw = base64_decode(&del);
+    let mid = raw.len() / 2;
+    raw[mid] ^= 0x01;
+    let tampered = base64_encode(&raw);
+    let t = check(&mut s, json!({"delegation": tampered}));
+    assert_eq!(t["authorised"], false, "tampered delegation accepted: {t}");
+}
+
+fn base64_decode(s: &str) -> Vec<u8> {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(s)
+        .unwrap()
+}
+fn base64_encode(b: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
+}

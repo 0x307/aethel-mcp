@@ -1,0 +1,12 @@
+{
+  "name": "0x307",
+  "displayName": "0x307",
+  "version": "0.1.0",
+  "description": "Try the published 0x307 post-quantum crates from inside Claude: identities, projections, signatures, sealed boxes and delegation. Development use only.",
+  "author": {
+    "name": "0x307"
+  },
+  "homepage": "https://0x307.com/crates",
+  "license": "Apache-2.0",
+  "keywords": ["post-quantum", "identity", "mcp"]
+}

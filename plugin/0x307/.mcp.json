@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "0x307": {
+      "command": "aethel-mcp",
+      "args": []
+    }
+  }
+}

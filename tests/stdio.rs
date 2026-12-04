@@ -6,7 +6,13 @@ use serde_json::json;
 fn initialize_list_and_slice1_tools() {
     let mut s = Session::start();
     let tools = s.list_tools();
-    for t in ["identity_info", "create_identity"] {
+    for t in [
+        "identity_info",
+        "create_identity",
+        "project_identity",
+        "sign_with_purpose",
+        "verify_projection",
+    ] {
         assert!(tools.iter().any(|x| x == t), "missing tool {t}: {tools:?}");
     }
     let info = s.data("identity_info", json!({}));
@@ -26,4 +32,113 @@ fn initialize_list_and_slice1_tools() {
         .unwrap()
         .starts_with('z'));
     assert_eq!(id["label"], LABEL);
+}
+
+fn assert_labelled(v: &serde_json::Value) {
+    assert_eq!(v["label"], LABEL, "result missing label: {v}");
+}
+
+/// create -> project -> sign -> verify valid; different context invalid; tampering invalid.
+#[test]
+fn projection_round_trip() {
+    let mut s = Session::start();
+    let id = s.data("create_identity", json!({}));
+    let handle = id["handle"].as_str().unwrap().to_string();
+    let pk = id["public_identity"]["public_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let proj = s.data(
+        "project_identity",
+        json!({"handle": handle, "context": "checkout-session"}),
+    );
+    assert_labelled(&proj);
+    assert!(proj["limitations"]
+        .to_string()
+        .contains("hashed to 32 bytes"));
+    assert!(proj["limitations"]
+        .to_string()
+        .contains("not yet timing-tested"));
+    let projection = proj["projection"].as_str().unwrap().to_string();
+
+    let sig = s.data(
+        "sign_with_purpose",
+        json!({"handle": handle, "purpose": "PLP_PRESENT_V1", "message_b64u": projection}),
+    );
+    assert_labelled(&sig);
+    assert!(sig["limitations"]
+        .to_string()
+        .contains("not yet timing-tested"));
+    let signature = sig["signature"].as_str().unwrap().to_string();
+
+    let ok = s.data(
+        "verify_projection",
+        json!({"projection": projection, "context": "checkout-session", "signature": signature, "public_key": pk}),
+    );
+    assert_labelled(&ok);
+    assert_eq!(ok["valid"], true, "{ok}");
+
+    // Same handle lookup path works too.
+    let ok2 = s.data(
+        "verify_projection",
+        json!({"projection": projection, "context": "checkout-session", "signature": signature, "handle": handle}),
+    );
+    assert_eq!(ok2["valid"], true);
+
+    // Different context: invalid, and the reason says why.
+    let bad = s.data(
+        "verify_projection",
+        json!({"projection": projection, "context": "another-session", "signature": signature, "public_key": pk}),
+    );
+    assert_eq!(bad["valid"], false);
+    assert!(bad["reason"].as_str().unwrap().contains("context mismatch"));
+
+    // A different key's signature is invalid.
+    let other = s.data("create_identity", json!({}));
+    let other_pk = other["public_identity"]["public_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let wrong_key = s.data(
+        "verify_projection",
+        json!({"projection": projection, "context": "checkout-session", "signature": signature, "public_key": other_pk}),
+    );
+    assert_eq!(wrong_key["valid"], false);
+    assert_eq!(wrong_key["checks"]["signature_valid"], false);
+
+    // A signature under another purpose does not verify as a presentation.
+    let other_purpose = s.data(
+        "sign_with_purpose",
+        json!({"handle": handle, "purpose": "CREDENTIAL_V1", "message_b64u": projection}),
+    );
+    let wrong_purpose = s.data(
+        "verify_projection",
+        json!({"projection": projection, "context": "checkout-session", "signature": other_purpose["signature"], "public_key": pk}),
+    );
+    assert_eq!(wrong_purpose["valid"], false);
+}
+
+#[test]
+fn unknown_purpose_refused_and_unknown_handle_refused() {
+    let mut s = Session::start();
+    let id = s.data("create_identity", json!({}));
+    let handle = id["handle"].as_str().unwrap();
+    let r = s.call(
+        "sign_with_purpose",
+        json!({"handle": handle, "purpose": "made-up/purpose/v1", "message": "hi"}),
+    );
+    assert_eq!(r["isError"], true);
+    let d = &r["structuredContent"];
+    assert_labelled(d);
+    assert_eq!(d["refused"], true);
+    assert!(d["reason"].as_str().unwrap().contains("unknown purpose"));
+    assert!(d.get("signature").is_none());
+
+    let r = s.call(
+        "sign_with_purpose",
+        json!({"handle": "key-000000000000", "purpose": "PLP_PRESENT_V1", "message": "hi"}),
+    );
+    assert_eq!(r["isError"], true);
+    assert_labelled(&r["structuredContent"]);
 }

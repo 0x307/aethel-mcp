@@ -13,9 +13,9 @@ use rmcp::{
 use serde_json::{json, Value};
 
 use crate::brand::*;
-use crate::context::{fingerprint, CONTEXT_HASH_LABEL};
+use crate::context::{fingerprint, hash_context, hex, CONTEXT_HASH_LABEL};
 use crate::keystore::{KeyEntry, KeyStore};
-use crate::output::{b64u, done, refuse};
+use crate::output::{b64u, done, refuse, unb64u};
 
 /// Pinned crate versions (checked against Cargo.lock by a test).
 pub const CRATE_VERSIONS: &[(&str, &str)] = &[
@@ -77,6 +77,111 @@ fn algo_identity() -> Value {
         "projection": "PLP over Module-LWE, AETHEL-SAAP-LEVEL1 (ring Z_q[X]/(X^256+1), q=8380417, k=4)",
         "kem": "X-Wing (X25519 + ML-KEM-768), pqc-kem 0.3.3",
     })
+}
+
+type Res<T> = Result<T, String>;
+/// Projection bytes, tag and salt.
+type ProjectionParts = (Vec<u8>, Vec<u8>, Vec<u8>);
+
+fn algo_plp() -> Value {
+    json!({
+        "projection": "PLP over Module-LWE, AETHEL-SAAP-LEVEL1 (ring Z_q[X]/(X^256+1), q=8380417, k=4), in the aethel-sdk embedded component",
+        "signature": "ML-DSA-65 (FIPS 204), purpose carried as the FIPS 204 context string",
+        "context_hash": format!("SHA3-256 under label \"{CONTEXT_HASH_LABEL}\""),
+    })
+}
+
+fn algo_sign() -> Value {
+    json!({"signature": "ML-DSA-65 (FIPS 204), purpose carried as the FIPS 204 context string, deterministic variant"})
+}
+
+/// The purpose that `verify_projection` checks the signature under.
+const PRESENT_PURPOSE: &str = "PLP_PRESENT_V1";
+/// Ring modulus q, for the structural coefficient check.
+const MODULUS_Q: u32 = 8_380_417;
+
+/// Resolve a registered purpose by constant name or by purpose string.
+/// Anything else is unknown and refused.
+fn resolve_purpose(name: &str) -> Result<aethel_sdk::Purpose, String> {
+    let registry = aethel_sdk::Purpose::registered()
+        .map_err(|e| format!("purpose registry unavailable: {e}"))?;
+    registry
+        .iter()
+        .find(|p| p.name() == name || p.as_bytes() == name.as_bytes())
+        .cloned()
+        .ok_or_else(|| format!("unknown purpose {name:?}: only purposes in aethel-core's registry are accepted (see identity_info)"))
+}
+
+fn message_bytes(text: &Option<String>, b64: &Option<String>) -> Result<Vec<u8>, String> {
+    match (text, b64) {
+        (Some(_), Some(_)) => Err("give either message or message_b64u, not both".into()),
+        (Some(t), None) => Ok(t.as_bytes().to_vec()),
+        (None, Some(b)) => unb64u(b),
+        (None, None) => Err("give message (text) or message_b64u (base64url bytes)".into()),
+    }
+}
+
+impl Server {
+    /// Public key for a handle or a Multikey string.
+    fn resolve_public_key(
+        &self,
+        handle: &Option<String>,
+        public_key: &Option<String>,
+    ) -> Result<Vec<u8>, String> {
+        match (handle, public_key) {
+            (Some(h), None) => {
+                let mut out = None;
+                let found = self
+                    .store
+                    .with_entry(h, &mut |e| out = Some(e.identity.public_key().to_vec()));
+                if !found {
+                    return Err(format!("unknown handle {h:?}"));
+                }
+                out.ok_or_else(|| "handle lookup failed".to_string())
+            }
+            (None, Some(pk)) => aethel_sdk::public_key_from_multibase(pk)
+                .map(|k| k.as_bytes().to_vec())
+                .map_err(|e| format!("public_key is not an ML-DSA-65 Multikey: {e}")),
+            _ => Err("give exactly one of handle or public_key".into()),
+        }
+    }
+}
+
+/// Parameters for `project_identity`.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ProjectParams {
+    /// Handle returned by create_identity.
+    pub handle: String,
+    /// Context string, for example a site or session name. Hashed to 32 bytes before use.
+    pub context: String,
+}
+
+/// Parameters for `sign_with_purpose`.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct SignParams {
+    /// Handle returned by create_identity.
+    pub handle: String,
+    /// A purpose from aethel-core's registry, by name (for example PLP_PRESENT_V1) or purpose string. See identity_info.
+    pub purpose: String,
+    /// Message as text. Give this or message_b64u.
+    pub message: Option<String>,
+    /// Message as base64url bytes. Give this or message.
+    pub message_b64u: Option<String>,
+}
+
+/// Parameters for `verify_projection`.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct VerifyProjectionParams {
+    /// Projection bytes, base64url, as returned by project_identity.
+    pub projection: String,
+    /// The context string the projection is claimed to be for (unhashed; the server hashes it).
+    pub context: String,
+    /// ML-DSA-65 signature over the projection bytes under purpose PLP_PRESENT_V1, base64url (from sign_with_purpose).
+    pub signature: String,
+    /// Signer's public key as a Multikey (from create_identity). Give this or handle.
+    pub public_key: Option<String>,
+    /// Handle to look the public key up from. Give this or public_key.
+    pub handle: Option<String>,
 }
 
 #[tool_router]
@@ -206,6 +311,170 @@ impl Server {
                 "note": "Keys last only while this server runs. The handle is meaningless after a restart.",
             }),
         )
+    }
+    #[tool(
+        name = "project_identity",
+        description = "Project an identity at a context (PLP). The context string is hashed to 32 bytes with a labelled SHA3-256 first. Returns the projection (public) and the context hash. The projection randomness stays inside the component."
+    )]
+    fn project_identity(&self, Parameters(p): Parameters<ProjectParams>) -> CallToolResult {
+        let tool = "project_identity";
+        let limits = [LIMIT_CONTEXT_HASH, LIMIT_TIMING];
+        let tau = hash_context(p.context.as_bytes());
+        let mut result: Option<Res<ProjectionParts>> = None;
+        let found = self.store.with_entry(&p.handle, &mut |e| {
+            result = Some(match e.identity.project_at(&tau) {
+                Ok(pr) => Ok((pr.to_bytes(), pr.tau().to_vec(), pr.salt().to_vec())),
+                Err(err) => Err(format!("projection failed: {err}")),
+            });
+        });
+        if !found {
+            return refuse(
+                tool,
+                algo_plp(),
+                &limits,
+                &format!("unknown handle {:?}", p.handle),
+            );
+        }
+        match result {
+            Some(Ok((bytes, ptau, salt))) => done(
+                tool,
+                algo_plp(),
+                &limits,
+                json!({
+                    "projection": b64u(&bytes),
+                    "context_hash": hex(&tau),
+                    "tau": hex(&ptau),
+                    "salt": hex(&salt),
+                    "note": "A fresh projection at the same context has a different salt. To bind a signature to this projection, call sign_with_purpose with purpose PLP_PRESENT_V1 and message_b64u set to the projection.",
+                }),
+            ),
+            Some(Err(e)) => refuse(tool, algo_plp(), &limits, &e),
+            None => refuse(tool, algo_plp(), &limits, "projection did not run"),
+        }
+    }
+
+    #[tool(
+        name = "sign_with_purpose",
+        description = "ML-DSA-65 signature over a message under a purpose from aethel-core's registered purpose list. Unknown purposes are refused. Returns the signature and the signer's public key fingerprint."
+    )]
+    fn sign_with_purpose(&self, Parameters(p): Parameters<SignParams>) -> CallToolResult {
+        let tool = "sign_with_purpose";
+        let limits = [LIMIT_TIMING];
+        let purpose = match resolve_purpose(&p.purpose) {
+            Ok(x) => x,
+            Err(e) => return refuse(tool, algo_sign(), &limits, &e),
+        };
+        let message = match message_bytes(&p.message, &p.message_b64u) {
+            Ok(m) => m,
+            Err(e) => return refuse(tool, algo_sign(), &limits, &e),
+        };
+        let mut result: Option<Res<(Vec<u8>, Vec<u8>)>> = None;
+        let found = self.store.with_entry(&p.handle, &mut |e| {
+            result = Some(
+                e.identity
+                    .sign_with_purpose(&purpose, &message)
+                    .map(|sig| (sig, e.identity.public_key().to_vec()))
+                    .map_err(|err| format!("signing failed: {err}")),
+            );
+        });
+        if !found {
+            return refuse(
+                tool,
+                algo_sign(),
+                &limits,
+                &format!("unknown handle {:?}", p.handle),
+            );
+        }
+        match result {
+            Some(Ok((sig, pk))) => done(
+                tool,
+                algo_sign(),
+                &limits,
+                json!({
+                    "signature": b64u(&sig),
+                    "purpose": purpose.name(),
+                    "purpose_string": String::from_utf8_lossy(purpose.as_bytes()),
+                    "public_key_fingerprint": fingerprint(&pk),
+                }),
+            ),
+            Some(Err(e)) => refuse(tool, algo_sign(), &limits, &e),
+            None => refuse(tool, algo_sign(), &limits, "signing did not run"),
+        }
+    }
+
+    #[tool(
+        name = "verify_projection",
+        description = "Check a projection against a context and a signature. The context is hashed the same way as in project_identity. Returns valid or invalid with a reason, and which checks ran. The PLP zero-knowledge proof is not checked (see limitations)."
+    )]
+    fn verify_projection(
+        &self,
+        Parameters(p): Parameters<VerifyProjectionParams>,
+    ) -> CallToolResult {
+        let tool = "verify_projection";
+        let limits = [LIMIT_CONTEXT_HASH, LIMIT_NO_PLP_PROOF];
+        let verdict = |valid: bool, reason: &str, well_formed: bool, bound: bool, sig_ok: bool| {
+            done(
+                tool,
+                algo_plp(),
+                &limits,
+                json!({
+                    "valid": valid,
+                    "reason": reason,
+                    "checks": {
+                        "well_formed": well_formed,
+                        "context_bound": bound,
+                        "signature_valid": sig_ok,
+                        "plp_proof_checked": false,
+                    },
+                }),
+            )
+        };
+        let projection = match unb64u(&p.projection) {
+            Ok(b) => b,
+            Err(e) => return refuse(tool, algo_plp(), &limits, &format!("projection: {e}")),
+        };
+        let signature = match unb64u(&p.signature) {
+            Ok(b) => b,
+            Err(e) => return refuse(tool, algo_plp(), &limits, &format!("signature: {e}")),
+        };
+        let pk = match self.resolve_public_key(&p.handle, &p.public_key) {
+            Ok(k) => k,
+            Err(e) => return refuse(tool, algo_plp(), &limits, &e),
+        };
+        let expected = aethel_sdk::identity::PROJECTION_COEFFICIENTS * 4 + 64;
+        let well_formed = projection.len() == expected
+            && projection[64..]
+                .chunks_exact(4)
+                .all(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]) < MODULUS_Q);
+        if !well_formed {
+            return verdict(
+                false,
+                "projection is not a well-formed aethel projection encoding",
+                false,
+                false,
+                false,
+            );
+        }
+        let tau = hash_context(p.context.as_bytes());
+        let bound = projection[..32] == tau;
+        if !bound {
+            return verdict(
+                false,
+                "context mismatch: the projection is bound to a different context",
+                true,
+                false,
+                false,
+            );
+        }
+        let purpose = match resolve_purpose(PRESENT_PURPOSE) {
+            Ok(x) => x,
+            Err(e) => return refuse(tool, algo_plp(), &limits, &e),
+        };
+        match aethel_sdk::verify_with_purpose(&pk, &purpose, &projection, &signature) {
+            Ok(true) => verdict(true, "projection is well formed, bound to this context, and signed by this key under PLP_PRESENT_V1", true, true, true),
+            Ok(false) => verdict(false, "signature does not verify for this key, projection and purpose", true, true, false),
+            Err(e) => refuse(tool, algo_plp(), &limits, &format!("signature could not be checked: {e}")),
+        }
     }
 }
 

@@ -58,7 +58,6 @@ dependencies = [
  "aethel-sdk",
  "base64 0.22.1",
  "pqc-kem",
- "pqc-sig",
  "rand_core 0.6.4",
  "rmcp",
  "serde",

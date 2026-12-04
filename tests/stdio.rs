@@ -142,3 +142,62 @@ fn unknown_purpose_refused_and_unknown_handle_refused() {
     assert_eq!(r["isError"], true);
     assert_labelled(&r["structuredContent"]);
 }
+
+#[test]
+fn sealed_box_round_trip_and_wrong_handle() {
+    let mut s = Session::start();
+    let a = s.data("create_identity", json!({}));
+    let b = s.data("create_identity", json!({}));
+    let (ha, hb) = (a["handle"].as_str().unwrap(), b["handle"].as_str().unwrap());
+
+    let enc = s.data(
+        "sealed_box_encrypt",
+        json!({"recipient_handle": ha, "message": "attack at dawn", "aad": "ctx1"}),
+    );
+    assert_labelled(&enc);
+    assert!(enc["algorithm"]["kem"].as_str().unwrap().contains("X-Wing"));
+    let boxed = enc["sealed_box"].clone();
+    assert_eq!(boxed["kem_algorithm"], "x_wing", "{boxed}");
+    let dec = s.data(
+        "sealed_box_decrypt",
+        json!({"handle": ha, "sealed_box": boxed, "aad": "ctx1"}),
+    );
+    assert_labelled(&dec);
+    assert_eq!(dec["plaintext"], "attack at dawn");
+    let obj = dec.as_object().unwrap();
+    for k in obj.keys() {
+        assert!(
+            !k.contains("secret") && !k.contains("key"),
+            "unexpected field {k}"
+        );
+    }
+
+    // Wrong handle fails.
+    let r = s.call(
+        "sealed_box_decrypt",
+        json!({"handle": hb, "sealed_box": boxed, "aad": "ctx1"}),
+    );
+    assert_eq!(r["isError"], true);
+    assert!(r["structuredContent"].get("plaintext").is_none());
+    assert_labelled(&r["structuredContent"]);
+
+    // Wrong aad fails.
+    let r = s.call(
+        "sealed_box_decrypt",
+        json!({"handle": ha, "sealed_box": boxed, "aad": "other"}),
+    );
+    assert_eq!(r["isError"], true);
+
+    // Sealing to a supplied public key works the same way.
+    let pk = b["public_identity"]["kem_public_key"].as_str().unwrap();
+    let enc2 = s.data(
+        "sealed_box_encrypt",
+        json!({"recipient_kem_public_key": pk, "message_b64u": "__4"}),
+    );
+    let dec2 = s.data(
+        "sealed_box_decrypt",
+        json!({"handle": hb, "sealed_box": enc2["sealed_box"]}),
+    );
+    assert_eq!(dec2["plaintext_encoding"], "base64url");
+    assert_eq!(dec2["plaintext"], "__4");
+}

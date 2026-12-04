@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use pqc_kem::fips203::XWingPublicKey;
 use pqc_kem::XWingKeypair;
 use rand_core::OsRng;
 use rmcp::{
@@ -182,6 +183,43 @@ pub struct VerifyProjectionParams {
     pub public_key: Option<String>,
     /// Handle to look the public key up from. Give this or public_key.
     pub handle: Option<String>,
+}
+
+fn algo_seal() -> Value {
+    json!({
+        "kem": "X-Wing (X25519 + ML-KEM-768), draft-connolly-cfrg-xwing-kem, pqc-kem 0.3.3 (not the hybrid v1 KEM)",
+        "aead": "XChaCha20-Poly1305, key from HKDF-SHA256 over the KEM shared secret",
+        "construction": "pqc-kem sealed box",
+    })
+}
+
+/// HKDF context for every sealed box this server makes.
+const SEAL_CONTEXT: &[u8] = b"0x307-mcp/sealed-box/v1";
+
+/// Parameters for `sealed_box_encrypt`.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct SealParams {
+    /// Handle whose X-Wing public key is the recipient. Give this or recipient_kem_public_key.
+    pub recipient_handle: Option<String>,
+    /// Recipient X-Wing public key, base64url (kem_public_key from create_identity).
+    pub recipient_kem_public_key: Option<String>,
+    /// Plaintext as text. Give this or message_b64u.
+    pub message: Option<String>,
+    /// Plaintext as base64url bytes. Give this or message.
+    pub message_b64u: Option<String>,
+    /// Optional associated data, authenticated but not encrypted. Decrypt must supply the same value.
+    pub aad: Option<String>,
+}
+
+/// Parameters for `sealed_box_decrypt`.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct OpenParams {
+    /// Handle of the recipient.
+    pub handle: String,
+    /// The sealed_box object returned by sealed_box_encrypt.
+    pub sealed_box: Value,
+    /// The associated data given at encryption, if any.
+    pub aad: Option<String>,
 }
 
 #[tool_router]
@@ -474,6 +512,143 @@ impl Server {
             Ok(true) => verdict(true, "projection is well formed, bound to this context, and signed by this key under PLP_PRESENT_V1", true, true, true),
             Ok(false) => verdict(false, "signature does not verify for this key, projection and purpose", true, true, false),
             Err(e) => refuse(tool, algo_plp(), &limits, &format!("signature could not be checked: {e}")),
+        }
+    }
+    #[tool(
+        name = "sealed_box_encrypt",
+        description = "Encrypt a message to an X-Wing public key (a handle's, or one you supply) with a pqc-kem sealed box. Returns the sealed box. No shared secret is returned."
+    )]
+    fn sealed_box_encrypt(&self, Parameters(p): Parameters<SealParams>) -> CallToolResult {
+        let tool = "sealed_box_encrypt";
+        let limits: [&str; 0] = [];
+        let message = match message_bytes(&p.message, &p.message_b64u) {
+            Ok(m) => m,
+            Err(e) => return refuse(tool, algo_seal(), &limits, &e),
+        };
+        let pk_bytes: Vec<u8> = match (&p.recipient_handle, &p.recipient_kem_public_key) {
+            (Some(h), None) => {
+                let mut out = None;
+                if !self
+                    .store
+                    .with_entry(h, &mut |e| out = Some(e.kem.public_key().0.to_vec()))
+                {
+                    return refuse(tool, algo_seal(), &limits, &format!("unknown handle {h:?}"));
+                }
+                out.unwrap_or_default()
+            }
+            (None, Some(k)) => match unb64u(k) {
+                Ok(b) => b,
+                Err(e) => {
+                    return refuse(
+                        tool,
+                        algo_seal(),
+                        &limits,
+                        &format!("recipient_kem_public_key: {e}"),
+                    )
+                }
+            },
+            _ => {
+                return refuse(
+                    tool,
+                    algo_seal(),
+                    &limits,
+                    "give exactly one of recipient_handle or recipient_kem_public_key",
+                )
+            }
+        };
+        let arr: [u8; 1216] = match pk_bytes.try_into() {
+            Ok(a) => a,
+            Err(_) => {
+                return refuse(
+                    tool,
+                    algo_seal(),
+                    &limits,
+                    "an X-Wing public key is exactly 1216 bytes",
+                )
+            }
+        };
+        let aad = p.aad.clone().unwrap_or_default();
+        match pqc_kem::aead_wrap::seal_xwing(
+            &mut OsRng,
+            &XWingPublicKey(arr),
+            SEAL_CONTEXT,
+            aad.as_bytes(),
+            &message,
+        ) {
+            Ok(boxed) => match serde_json::to_value(&boxed) {
+                Ok(v) => done(
+                    tool,
+                    algo_seal(),
+                    &limits,
+                    json!({"sealed_box": v, "recipient_kem_public_key_fingerprint": fingerprint(&arr)}),
+                ),
+                Err(e) => refuse(
+                    tool,
+                    algo_seal(),
+                    &limits,
+                    &format!("could not encode sealed box: {e}"),
+                ),
+            },
+            Err(e) => refuse(tool, algo_seal(), &limits, &format!("sealing failed: {e}")),
+        }
+    }
+
+    #[tool(
+        name = "sealed_box_decrypt",
+        description = "Open a sealed box with a handle's X-Wing key. Returns the plaintext only. Fails if the box was sealed to a different handle, was altered, or the associated data differs."
+    )]
+    fn sealed_box_decrypt(&self, Parameters(p): Parameters<OpenParams>) -> CallToolResult {
+        let tool = "sealed_box_decrypt";
+        let limits = [LIMIT_MEMORY_ONLY];
+        let boxed: pqc_kem::aead_wrap::SealedBox =
+            match serde_json::from_value(p.sealed_box.clone()) {
+                Ok(b) => b,
+                Err(e) => {
+                    return refuse(
+                        tool,
+                        algo_seal(),
+                        &limits,
+                        &format!("sealed_box is not a sealed box object: {e}"),
+                    )
+                }
+            };
+        let aad = p.aad.clone().unwrap_or_default();
+        let mut result: Option<Res<Vec<u8>>> = None;
+        let found = self.store.with_entry(&p.handle, &mut |e| {
+            result = Some(
+                pqc_kem::aead_wrap::open_xwing(&e.kem, &boxed, SEAL_CONTEXT, aad.as_bytes())
+                    .map(|z| z.to_vec())
+                    .map_err(|_| "could not open the sealed box with this handle (wrong recipient, altered box, or different aad)".to_string()),
+            );
+        });
+        if !found {
+            return refuse(
+                tool,
+                algo_seal(),
+                &limits,
+                &format!("unknown handle {:?}", p.handle),
+            );
+        }
+        match result {
+            Some(Ok(plain)) => {
+                let plain = zeroize::Zeroizing::new(plain);
+                match std::str::from_utf8(&plain) {
+                    Ok(t) => done(
+                        tool,
+                        algo_seal(),
+                        &limits,
+                        json!({"plaintext": t, "plaintext_encoding": "utf8"}),
+                    ),
+                    Err(_) => done(
+                        tool,
+                        algo_seal(),
+                        &limits,
+                        json!({"plaintext": b64u(&plain), "plaintext_encoding": "base64url"}),
+                    ),
+                }
+            }
+            Some(Err(e)) => refuse(tool, algo_seal(), &limits, &e),
+            None => refuse(tool, algo_seal(), &limits, "decryption did not run"),
         }
     }
 }

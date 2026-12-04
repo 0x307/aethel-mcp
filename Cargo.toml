@@ -1,0 +1,50 @@
+[package]
+name = "aethel-mcp"
+version = "0.1.0"
+edition = "2021"
+# aethel-sdk 0.9.2 declares 1.95 (wasmtime). rmcp's own floor is lower, so the SDK sets this.
+rust-version = "1.95"
+description = "Local MCP server that lets developers try the published 0x307 crates from inside Claude. Development use only."
+license = "Apache-2.0"
+publish = true
+readme = "README.md"
+keywords = ["post-quantum", "mcp", "identity", "claude"]
+categories = ["cryptography", "command-line-utilities"]
+include = [
+    "src/**/*",
+    "tests/**/*",
+    "plugin/**/*",
+    "Cargo.toml",
+    "Cargo.lock",
+    "deny.toml",
+    "README.md",
+]
+
+[[bin]]
+name = "aethel-mcp"
+path = "src/main.rs"
+
+[dependencies]
+# MCP server over stdio.
+# default-features off: the default set pulls chrono (RUSTSEC-2026-0543).
+rmcp = { version = "3.12.1", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Identity, signing, projection: the SDK's embedded, hash-checked aethel:core component.
+aethel-sdk = "0.9.2"
+# Delegation statements. Native Rust (no component exists for it).
+aethel-auth = "0.4.0"
+# Sealed box on X-Wing.
+pqc-kem = { version = "0.3.3", features = ["aead-wrap"] }
+# Algorithm labels and the public parameter-set names.
+pqc-sig = { version = "0.5.3", default-features = false, features = ["std"] }
+# Labelled context hash (already in the tree through aethel-auth).
+sha3 = "0.10"
+zeroize = "1"
+rand_core = { version = "0.6", features = ["getrandom"] }
+base64 = "0.22"
+
+[dev-dependencies]
+# Positive control for the context-hash test: the unhashed path through aethel-core.
+aethel-core = "0.7.9"

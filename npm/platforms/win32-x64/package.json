@@ -1,0 +1,24 @@
+{
+  "name": "@0x307/aethel-mcp-win32-x64",
+  "version": "0.1.0",
+  "description": "Prebuilt aethel-mcp binary for Windows x64. Install @0x307/aethel-mcp instead; this package is its platform binary. Development use only.",
+  "license": "Apache-2.0",
+  "homepage": "https://0x307.com/crates",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/0x307/aethel-mcp.git"
+  },
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin/",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

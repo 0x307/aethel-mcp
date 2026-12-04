@@ -5,7 +5,7 @@ description: "Use when the user wants to try the 0x307 post-quantum crates (aeth
 
 # 0x307 crate tools
 
-These tools run a local server (`aethel-mcp`) over the published 0x307 crates. Use them to let a developer try the crates, not to protect real assets.
+These tools run a local server (`aethel-mcp`, launched with npx) over the published 0x307 crates. Use them to let a developer try the crates, not to protect real assets.
 
 ## When to use them
 

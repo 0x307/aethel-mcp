@@ -1,0 +1,37 @@
+{
+  "name": "@0x307/aethel-mcp",
+  "version": "0.1.0",
+  "description": "Local MCP server that lets developers try the published 0x307 crates from inside Claude. Development use only.",
+  "license": "Apache-2.0",
+  "homepage": "https://0x307.com/crates",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/0x307/aethel-mcp.git"
+  },
+  "keywords": [
+    "post-quantum",
+    "mcp",
+    "identity",
+    "claude"
+  ],
+  "bin": {
+    "aethel-mcp": "bin/aethel-mcp.js"
+  },
+  "files": [
+    "bin/",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@0x307/aethel-mcp-win32-x64": "0.1.0",
+    "@0x307/aethel-mcp-darwin-arm64": "0.1.0",
+    "@0x307/aethel-mcp-darwin-x64": "0.1.0",
+    "@0x307/aethel-mcp-linux-x64": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

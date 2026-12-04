@@ -7,6 +7,7 @@
     "name": "0x307"
   },
   "homepage": "https://0x307.com/crates",
+  "repository": "https://github.com/0x307/aethel-mcp",
   "license": "Apache-2.0",
   "keywords": ["post-quantum", "identity", "mcp"]
 }

@@ -1,1 +1,8 @@
 /target
+
+# npm packaging: binaries and copied licenses are staged by scripts/npm-stage.mjs, never committed
+/npm/platforms/*/bin/
+/npm/platforms/*/LICENSE
+/npm/aethel-mcp/LICENSE
+/npm/**/node_modules/
+*.tgz

@@ -6,7 +6,7 @@ A local MCP server that lets developers try the published 0x307 crates from insi
 
 Use it on a development machine with test keys. It is a way to try the crates, not a place to keep real keys.
 
-`aethel-mcp` is a working name. The name lives in `Cargo.toml` (package and binary), `plugin/0x307/.mcp.json` and this file.
+`aethel-mcp` is a working name. The name lives in `Cargo.toml` (package and binary), `plugin/0x307/.mcp.json`, `npm/` (the `@0x307/aethel-mcp` launcher and its four platform packages) and this file.
 
 ## Keys last only while the server runs
 
@@ -14,26 +14,46 @@ The server generates keys and holds them in process memory behind a small `KeySt
 
 Tools take and return an opaque handle (for example `key-3f9a1c0b7d42`) plus public material. No tool accepts a seed, phrase or private key, and none returns a private key, a seed or a raw KEM shared secret.
 
+## What this plugin runs
+
+- One local program, `aethel-mcp`, started over stdio by Claude with `npx -y @0x307/aethel-mcp@0.1.0`.
+- npm downloads that exact version, a small launcher plus a prebuilt binary for your platform (Windows x64, macOS arm64 or x64, Linux x64), the first time it runs.
+- The server makes no network requests of its own. The only download is the one npm makes to install the package.
+- Keys are in memory only, and nothing leaves your machine.
+- The tools are cryptography, not cryptocurrency. There are no payments, wallets or transfers.
+
 ## Install
 
-1. Install the server (needs Rust 1.95 or newer, because aethel-sdk embeds a WebAssembly runtime):
-
-   ```
-   cargo install aethel-mcp
-   ```
-
-   Until it is published, from a checkout: `cargo install --path .`
-
-2. Add the plugin folder as a local marketplace and install the plugin:
+1. Add the plugin folder as a local marketplace and install the plugin. npx is the default way the plugin runs the server, so there is no separate install step (it needs Node.js 18 or newer):
 
    ```
    claude plugin marketplace add ./plugin
    claude plugin install 0x307@0x307-plugins
    ```
 
-   The plugin's `.mcp.json` runs `aethel-mcp` from your `PATH`, so `cargo install` must have put it there (`~/.cargo/bin`).
+2. In a session, ask Claude to call `identity_info`.
 
-3. In a session, ask Claude to call `identity_info`.
+### From source
+
+To run a build of your own instead of the npm package, install the server (needs Rust 1.95 or newer, because aethel-sdk embeds a WebAssembly runtime):
+
+```
+cargo install aethel-mcp
+```
+
+Until it is published, from a checkout: `cargo install --path .`. Then change `plugin/0x307/.mcp.json` to `"command": "aethel-mcp"` with `"args": []`, so Claude runs the binary on your `PATH` (`~/.cargo/bin`).
+
+## Example prompts
+
+1. "Call identity_info and tell me which crate versions and algorithms this server uses, and what it does not check."
+2. "Create an identity, project it at the context `login:demo-app`, sign the message `hello` under the purpose `PLP_PRESENT_V1`, then verify the projection and signature."
+3. "Create two identities, seal the message `meet at noon` to the second one, then open the sealed box with it. Then try to open it with the first identity and show me the refusal."
+4. "Create an owner and an agent. Delegate to the agent the action `read` for audience `docs.example.test` with an amount ceiling of 10, valid for one hour, then check that the agent is authorised to read with amount 5 and refused with amount 50."
+
+## Support and privacy
+
+- Support: SUPPORT_CONTACT_TBD
+- Privacy: PRIVACY_URL_TBD (the server collects no data and makes no network requests)
 
 ## Tools
 
@@ -69,3 +89,7 @@ Identity, projection and signing run inside the pinned aethel:core component emb
 `cargo test` spawns the built binary and speaks MCP over stdio. It covers a round trip through every tool, a no-secrets scan of every output (with a planted leak the scanner must catch), the context-hash rule (with an unhashed aethel-core control), and the label on every result. The debug-only test hooks are compiled out of release builds. Set `AETHEL_MCP_BIN` to run the suite against another binary, such as one installed with `cargo install`.
 
 Also run `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and `cargo deny check`.
+
+## npm packages
+
+The plugin runs the server from npm. `npm/aethel-mcp` is the main package `@0x307/aethel-mcp`: a plain Node launcher (`bin/aethel-mcp.js`) that finds the binary in one of four platform packages, `@0x307/aethel-mcp-win32-x64`, `-darwin-arm64`, `-darwin-x64` and `-linux-x64`, which it lists as optional dependencies pinned to the same exact version. The crate version in `Cargo.toml` is the only version; `node scripts/npm-check-versions.mjs` checks that every package, pin and the plugin agree. Binaries are never committed: build one (`cargo build --release`, or `scripts/build-macos.sh` and `scripts/build-linux.sh` on those systems), stage it with `node scripts/npm-stage.mjs <binary> <platform>`, then `npm pack` each package folder.

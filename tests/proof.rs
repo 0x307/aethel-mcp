@@ -167,3 +167,57 @@ fn neither_proof_nor_signature_is_refused() {
     assert_eq!(r["structuredContent"]["refused"], true);
     assert!(has_label(&r));
 }
+
+#[test]
+fn refs_carry_values_between_tools() {
+    let mut s = Session::start();
+    let id = s.data("create_identity", json!({}));
+    let handle = id["handle"].as_str().unwrap().to_string();
+    let p = s.data(
+        "project_identity",
+        json!({"handle": handle, "context": "login:demo-app"}),
+    );
+    let pref = p["projection_ref"].as_str().unwrap().to_string();
+    let fref = p["proof_ref"].as_str().unwrap().to_string();
+    assert!(pref.starts_with("projection-") && fref.starts_with("proof-"));
+
+    let sig = s.data(
+        "sign_with_purpose",
+        json!({"handle": handle, "purpose": "PLP_PRESENT_V1", "message_ref": pref}),
+    );
+    let sref = sig["signature_ref"].as_str().unwrap().to_string();
+    // The ref signs the same bytes as the full value: the base64 signature verifies too.
+    let by_value = verify(
+        &mut s,
+        json!({"projection": p["projection"], "signature": sig["signature"],
+               "handle": handle, "context": "login:demo-app"}),
+    );
+    assert_eq!(by_value["valid"], true, "{by_value}");
+
+    let both = verify(
+        &mut s,
+        json!({"projection_ref": pref, "proof_ref": fref, "signature_ref": sref,
+               "handle": handle, "context": "login:demo-app"}),
+    );
+    assert_eq!(both["valid"], true, "{both}");
+    assert_eq!(both["checks"]["plp_proof_valid"], true);
+    assert_eq!(both["checks"]["signature_valid"], true);
+
+    let elsewhere = verify(
+        &mut s,
+        json!({"projection_ref": pref, "proof_ref": fref, "context": "other.example"}),
+    );
+    assert_eq!(elsewhere["valid"], false, "{elsewhere}");
+
+    let unknown = s.call(
+        "verify_projection",
+        json!({"projection_ref": "projection-000000000000", "proof_ref": fref, "context": "login:demo-app"}),
+    );
+    assert_eq!(unknown["isError"], true, "{unknown}");
+
+    let doubled = s.call(
+        "verify_projection",
+        json!({"projection": p["projection"], "projection_ref": pref, "proof_ref": fref, "context": "login:demo-app"}),
+    );
+    assert_eq!(doubled["isError"], true, "{doubled}");
+}

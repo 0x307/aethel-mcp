@@ -5,4 +5,5 @@ pub mod context;
 pub mod hooks;
 pub mod keystore;
 pub mod output;
+pub mod refs;
 pub mod server;

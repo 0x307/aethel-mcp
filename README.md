@@ -85,7 +85,7 @@ To have the plugin run a binary you installed instead, change `plugin/0x307/.mcp
 | `delegate` | aethel-auth `Delegation` and `Bounds`, signed under `aethel-auth/delegation/v1` | owner handle, agent handle or key, audience, actions, optional amount ceiling, lifetime | signed delegation |
 | `verify_delegation` | aethel-auth `authorise` | delegation, audience, action, amount, owner, agent | authorised or refused with reason, obligations |
 
-Binary values are base64url without padding. Every result, including every refusal, carries the label above, the algorithm and parameter set, and the limitation notes that apply.
+Binary values are base64url without padding. Projections, proofs and signatures also come back with a short reference (`projection_ref`, `proof_ref`, `signature_ref`) that `sign_with_purpose` and `verify_projection` accept in place of the value, so a model does not have to copy a 12,000-character proof between calls. References are held in memory for the most recent 256 values. Every result, including every refusal, carries the label above, the algorithm and parameter set, and the limitation notes that apply.
 
 Identity, projection and signing run inside the pinned aethel:core component embedded in aethel-sdk, loaded once at start. The server checks the component's declared SHA-256 against the computed one at start and refuses to start if they differ. Sealed boxes and delegations are native Rust.
 

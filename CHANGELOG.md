@@ -6,6 +6,7 @@
 
 - `project_identity` now returns a PLP zero-knowledge ownership proof (`proof`) with the projection, through aethel-sdk 0.9.3's `project_and_prove_at`. One randomness value feeds both, inside the component.
 - `verify_projection` checks that proof. It takes a `proof`, a `PLP_PRESENT_V1` signature with the signer's public key or handle, or both, and reports each check that ran (`plp_proof_checked`, `plp_proof_valid`, `signature_checked`, `signature_valid`). With neither, it refuses.
+- Short references for public values: `project_identity` returns `projection_ref` and `proof_ref`, and `sign_with_purpose` returns `signature_ref`. `sign_with_purpose` takes `message_ref`, and `verify_projection` takes `projection_ref`, `proof_ref` and `signature_ref`, in place of the base64url values. A proof is about 12,000 characters, and a model copying it between calls corrupted it in testing. The most recent 256 values are held in memory.
 
 ### Changed
 

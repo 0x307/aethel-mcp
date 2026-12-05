@@ -17,6 +17,7 @@ use crate::brand::*;
 use crate::context::{fingerprint, hash_context, hex, CONTEXT_HASH_LABEL};
 use crate::keystore::{KeyEntry, KeyStore};
 use crate::output::{b64u, done, refuse, unb64u};
+use crate::refs::PublicRefs;
 
 /// Pinned crate versions (checked against Cargo.lock by a test).
 pub const CRATE_VERSIONS: &[(&str, &str)] = &[
@@ -64,6 +65,7 @@ impl Startup {
 #[derive(Clone)]
 pub struct Server {
     store: Arc<dyn KeyStore>,
+    refs: Arc<PublicRefs>,
     startup: Startup,
     tool_router: ToolRouter<Self>,
 }
@@ -125,6 +127,24 @@ fn message_bytes(text: &Option<String>, b64: &Option<String>) -> Result<Vec<u8>,
 }
 
 impl Server {
+    /// A value given either as base64url or as a reference from an earlier
+    /// result. `Ok(None)` when neither was given.
+    fn value_or_ref(
+        &self,
+        name: &str,
+        value: &Option<String>,
+        reference: &Option<String>,
+    ) -> Result<Option<Vec<u8>>, String> {
+        match (value, reference) {
+            (Some(_), Some(_)) => Err(format!("give {name} or {name}_ref, not both")),
+            (Some(v), None) => unb64u(v).map(Some).map_err(|e| format!("{name}: {e}")),
+            (None, Some(r)) => self.refs.get(r).map(Some).ok_or_else(|| {
+                format!("{name}_ref {r:?} is not held by this server (unknown, or dropped after {} newer values)", crate::refs::CAPACITY)
+            }),
+            (None, None) => Ok(None),
+        }
+    }
+
     /// Public key for a handle or a Multikey string.
     fn resolve_public_key(
         &self,
@@ -168,21 +188,29 @@ pub struct SignParams {
     pub purpose: String,
     /// Message as text. Give this or message_b64u.
     pub message: Option<String>,
-    /// Message as base64url bytes. Give this or message.
+    /// Message as base64url bytes. Give one of message, message_b64u or message_ref.
     pub message_b64u: Option<String>,
+    /// Reference to a value an earlier tool returned (for example projection_ref from project_identity), signed as its bytes. Give one of message, message_b64u or message_ref.
+    pub message_ref: Option<String>,
 }
 
 /// Parameters for `verify_projection`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct VerifyProjectionParams {
-    /// Projection bytes, base64url, as returned by project_identity.
-    pub projection: String,
+    /// Projection bytes, base64url, as returned by project_identity. Give this or projection_ref.
+    pub projection: Option<String>,
+    /// projection_ref from project_identity, instead of the projection bytes.
+    pub projection_ref: Option<String>,
     /// The context string the projection is claimed to be for (unhashed; the server hashes it).
     pub context: String,
     /// PLP zero-knowledge proof for this projection, base64url (from project_identity). Give this, a signature, or both.
     pub proof: Option<String>,
+    /// proof_ref from project_identity, instead of the proof bytes.
+    pub proof_ref: Option<String>,
     /// ML-DSA-65 signature over the projection bytes under purpose PLP_PRESENT_V1, base64url (from sign_with_purpose). Give this, a proof, or both.
     pub signature: Option<String>,
+    /// signature_ref from sign_with_purpose, instead of the signature bytes.
+    pub signature_ref: Option<String>,
     /// Signer's public key as a Multikey (from create_identity). Needed with a signature: give this or handle.
     pub public_key: Option<String>,
     /// Handle to look the public key up from. Needed with a signature: give this or public_key.
@@ -308,6 +336,7 @@ impl Server {
     pub fn new(store: Arc<dyn KeyStore>, startup: Startup) -> Self {
         Self {
             store,
+            refs: Arc::new(PublicRefs::default()),
             startup,
             tool_router: Self::tool_router(),
         }
@@ -465,11 +494,13 @@ impl Server {
                 &limits,
                 json!({
                     "projection": b64u(&bytes),
+                    "projection_ref": self.refs.put("projection", &bytes),
                     "proof": b64u(&proof),
+                    "proof_ref": self.refs.put("proof", &proof),
                     "context_hash": hex(&tau),
                     "tau": hex(&ptau),
                     "salt": hex(&salt),
-                    "note": "A fresh projection at the same context has a different salt. verify_projection checks the proof. To also bind this projection to the identity's public key, call sign_with_purpose with purpose PLP_PRESENT_V1 and message_b64u set to the projection.",
+                    "note": "A fresh projection at the same context has a different salt. verify_projection checks the proof. To also bind this projection to the identity's public key, call sign_with_purpose with purpose PLP_PRESENT_V1 and message_ref set to projection_ref. Pass the *_ref values between tools instead of copying the long base64url strings.",
                 }),
             ),
             Some(Err(e)) => refuse(tool, algo_plp(), &limits, &e),
@@ -488,9 +519,31 @@ impl Server {
             Ok(x) => x,
             Err(e) => return refuse(tool, algo_sign(), &limits, &e),
         };
-        let message = match message_bytes(&p.message, &p.message_b64u) {
-            Ok(m) => m,
-            Err(e) => return refuse(tool, algo_sign(), &limits, &e),
+        let message = match (&p.message_ref, &p.message, &p.message_b64u) {
+            (Some(r), None, None) => match self.value_or_ref("message", &None, &Some(r.clone())) {
+                Ok(Some(m)) => m,
+                Ok(None) => {
+                    return refuse(
+                        tool,
+                        algo_sign(),
+                        &limits,
+                        "message_ref resolved to nothing",
+                    )
+                }
+                Err(e) => return refuse(tool, algo_sign(), &limits, &e),
+            },
+            (Some(_), _, _) => {
+                return refuse(
+                    tool,
+                    algo_sign(),
+                    &limits,
+                    "give one of message, message_b64u or message_ref",
+                )
+            }
+            (None, _, _) => match message_bytes(&p.message, &p.message_b64u) {
+                Ok(m) => m,
+                Err(e) => return refuse(tool, algo_sign(), &limits, &e),
+            },
         };
         let mut result: Option<Res<(Vec<u8>, Vec<u8>)>> = None;
         let found = self.store.with_entry(&p.handle, &mut |e| {
@@ -516,6 +569,7 @@ impl Server {
                 &limits,
                 json!({
                     "signature": b64u(&sig),
+                    "signature_ref": self.refs.put("signature", &sig),
                     "purpose": purpose.name(),
                     "purpose_string": String::from_utf8_lossy(purpose.as_bytes()),
                     "public_key_fingerprint": fingerprint(&pk),
@@ -536,11 +590,27 @@ impl Server {
     ) -> CallToolResult {
         let tool = "verify_projection";
         let limits = [LIMIT_CONTEXT_HASH, LIMIT_PLP_PROOF];
-        let projection = match unb64u(&p.projection) {
-            Ok(b) => b,
-            Err(e) => return refuse(tool, algo_plp(), &limits, &format!("projection: {e}")),
+        let projection = match self.value_or_ref("projection", &p.projection, &p.projection_ref) {
+            Ok(Some(b)) => b,
+            Ok(None) => {
+                return refuse(
+                    tool,
+                    algo_plp(),
+                    &limits,
+                    "give projection or projection_ref",
+                )
+            }
+            Err(e) => return refuse(tool, algo_plp(), &limits, &e),
         };
-        if p.proof.is_none() && p.signature.is_none() {
+        let proof = match self.value_or_ref("proof", &p.proof, &p.proof_ref) {
+            Ok(x) => x,
+            Err(e) => return refuse(tool, algo_plp(), &limits, &e),
+        };
+        let signature = match self.value_or_ref("signature", &p.signature, &p.signature_ref) {
+            Ok(x) => x,
+            Err(e) => return refuse(tool, algo_plp(), &limits, &e),
+        };
+        if proof.is_none() && signature.is_none() {
             return refuse(
                 tool,
                 algo_plp(),
@@ -548,14 +618,6 @@ impl Server {
                 "give a proof, a signature, or both: with neither there is nothing to check",
             );
         }
-        let proof = match p.proof.as_deref().map(unb64u).transpose() {
-            Ok(x) => x,
-            Err(e) => return refuse(tool, algo_plp(), &limits, &format!("proof: {e}")),
-        };
-        let signature = match p.signature.as_deref().map(unb64u).transpose() {
-            Ok(x) => x,
-            Err(e) => return refuse(tool, algo_plp(), &limits, &format!("signature: {e}")),
-        };
         let pk = if signature.is_some() {
             match self.resolve_public_key(&p.handle, &p.public_key) {
                 Ok(k) => Some(k),

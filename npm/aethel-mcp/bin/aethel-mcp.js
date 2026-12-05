@@ -10,8 +10,6 @@ const path = require("node:path");
 
 const PLATFORMS = {
   "win32-x64": "@0x307/aethel-mcp-win32-x64",
-  "darwin-arm64": "@0x307/aethel-mcp-darwin-arm64",
-  "darwin-x64": "@0x307/aethel-mcp-darwin-x64",
   "linux-x64": "@0x307/aethel-mcp-linux-x64",
 };
 
@@ -22,6 +20,14 @@ const key = process.env.AETHEL_MCP_NPM_TEST_PLATFORM || `${process.platform}-${p
 function fail(message) {
   process.stderr.write(`aethel-mcp: ${message}\n`);
   process.exit(1);
+}
+
+// macOS binaries are not published yet (no macOS build machine). Say so plainly.
+if (key.startsWith("darwin-")) {
+  fail(
+    "macOS binaries are not published yet. Build from source: install Rust 1.95 or newer and run: cargo install aethel-mcp. " +
+      "Help wanted testing on macOS: https://github.com/0x307/aethel-mcp/issues"
+  );
 }
 
 const pkg = PLATFORMS[key];

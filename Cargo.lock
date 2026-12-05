@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "aethel-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aethel-auth",
  "aethel-core",
@@ -69,9 +69,9 @@ dependencies = [
 
 [[package]]
 name = "aethel-sdk"
-version = "0.9.2"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa53f6b4b3fd5e753039072f0c2157c504a5cecfeeae208c01cfbef588aabc29"
+checksum = "4d8893707cf5acb4d56c92ba601e9170269f796e0b2c8687a2830890b450d160"
 dependencies = [
  "getrandom 0.2.17",
  "pqc-sig",

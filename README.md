@@ -16,7 +16,7 @@ Tools take and return an opaque handle (for example `key-3f9a1c0b7d42`) plus pub
 
 ## What this plugin runs
 
-- One local program, `aethel-mcp`, started over stdio by Claude with `npx -y @0x307/aethel-mcp@0.1.0`.
+- One local program, `aethel-mcp`, started over stdio by Claude with `npx -y @0x307/aethel-mcp@0.2.0`.
 - npm downloads that exact version, a small launcher plus a prebuilt binary for your platform (Windows x64 or Linux x64; macOS binaries are not published yet, see Platforms), the first time it runs.
 - The server makes no network requests of its own. The only download is the one npm makes to install the package.
 - Keys are in memory only, and nothing leaves your machine.
@@ -28,7 +28,7 @@ Tools take and return an opaque handle (for example `key-3f9a1c0b7d42`) plus pub
 
 ### Prebuilt binary (Windows x64, Linux x64)
 
-1. Download the file for your platform and `SHA256SUMS` from the [v0.1.0 release](https://github.com/0x307/aethel-mcp/releases/tag/v0.1.0), and check the file against `SHA256SUMS`. On Linux, `chmod +x` it.
+1. Download the file for your platform and `SHA256SUMS` from the [latest release](https://github.com/0x307/aethel-mcp/releases/latest), and check the file against `SHA256SUMS`. On Linux, `chmod +x` it.
 2. Add it to Claude Code:
 
    ```
@@ -50,7 +50,7 @@ claude mcp add 0x307 -- aethel-mcp
 
 ### Claude plugin (needs the npm packages)
 
-The plugin runs the server with `npx -y @0x307/aethel-mcp@0.1.0`, so there is no separate install step (it needs Node.js 18 or newer). From a clone of this repository, add the plugin folder as a local marketplace and install the plugin:
+The plugin runs the server with `npx -y @0x307/aethel-mcp@0.2.0`, so there is no separate install step (it needs Node.js 18 or newer). From a clone of this repository, add the plugin folder as a local marketplace and install the plugin:
 
 ```
 claude plugin marketplace add ./plugin
@@ -62,7 +62,7 @@ To have the plugin run a binary you installed instead, change `plugin/0x307/.mcp
 ## Example prompts
 
 1. "Call identity_info and tell me which crate versions and algorithms this server uses, and what it does not check."
-2. "Create an identity, project it at the context `login:demo-app`, sign the message `hello` under the purpose `PLP_PRESENT_V1`, then verify the projection and signature."
+2. "Create an identity and project it at the context `login:demo-app`. Verify the projection with its proof at `login:demo-app`, then at `other.example`. Then sign the projection under `PLP_PRESENT_V1` and verify the proof and the signature together."
 3. "Create two identities, seal the message `meet at noon` to the second one, then open the sealed box with it. Then try to open it with the first identity and show me the refusal."
 4. "Create an owner and an agent. Delegate to the agent the action `read` for audience `docs.example.test` with an amount ceiling of 10, valid for one hour, then check that the agent is authorised to read with amount 5 and refused with amount 50."
 
@@ -77,9 +77,9 @@ To have the plugin run a binary you installed instead, change `plugin/0x307/.mcp
 |---|---|---|---|
 | `identity_info` | aethel-sdk artifact check, all crates | nothing | versions, algorithms, component SHA-256 (declared and computed), purposes, context rule, limitations |
 | `create_identity` | aethel-sdk `Identity::generate` (ML-DSA-65 and PLP seed inside the embedded component); pqc-kem `XWingKeypair` | nothing | handle, public key (Multikey), fingerprint, X-Wing public key |
-| `project_identity` | aethel-sdk `Identity::project_at` (PLP) | handle, context | projection, context hash, tag, salt |
+| `project_identity` | aethel-sdk `Identity::project_and_prove_at` (PLP projection and zero-knowledge ownership proof) | handle, context | projection (`aethel-plp-1` wire form), proof, context hash, tau, salt |
 | `sign_with_purpose` | aethel-sdk `Identity::sign_with_purpose` (ML-DSA-65, FIPS 204 context) | handle, purpose, message | signature |
-| `verify_projection` | aethel-sdk `verify_with_purpose` (ML-DSA-65) plus a shape and context-binding check | projection, context, signature, public key or handle | valid or invalid, reason, checks that ran |
+| `verify_projection` | aethel-sdk `verify_projection_proof` (PLP) and/or `verify_with_purpose` (ML-DSA-65), plus a shape and context-binding check | projection, context, and a proof, a signature with a public key or handle, or both | valid or invalid, reason, checks that ran |
 | `sealed_box_encrypt` | pqc-kem `aead_wrap::seal_xwing` (X-Wing, XChaCha20-Poly1305) | recipient handle or X-Wing public key, message | sealed box |
 | `sealed_box_decrypt` | pqc-kem `aead_wrap::open_xwing` | handle, sealed box | plaintext only |
 | `delegate` | aethel-auth `Delegation` and `Bounds`, signed under `aethel-auth/delegation/v1` | owner handle, agent handle or key, audience, actions, optional amount ceiling, lifetime | signed delegation |
@@ -96,7 +96,7 @@ Identity, projection and signing run inside the pinned aethel:core component emb
 | Memory only | Keys are lost when the server exits. |
 | Timing | PLP sampling and signing are not yet timing-tested; use on development machines with test keys. |
 | Context hashing | A context is hashed to 32 bytes with SHA3-256 under the label `0x307-mcp/context/v1` before it reaches aethel-core, because aethel-core 0.7.x truncates or zero-pads contexts to 32 bytes. Contexts that share their first 32 bytes, or differ by trailing zeros, would otherwise be the same context. |
-| No PLP proof | aethel-sdk 0.9.2 does not wrap `prove` or `plp-verify`. `verify_projection` checks the projection's shape, its binding to the context, and an ML-DSA-65 signature over it under `PLP_PRESENT_V1`. It does not check the zero-knowledge ownership proof. |
+| What the proof says | The PLP zero-knowledge proof shows that whoever made the projection holds the master secret behind it, at this context. A projection is unlinkable to the identity's public key by design, so the proof alone does not say which public key is behind it. To bind a projection to a public key, also check an ML-DSA-65 signature over it under `PLP_PRESENT_V1`. |
 | KEM | Sealed boxes use X-Wing only. There is no hybrid v1 KEM and no raw encapsulate or decapsulate tool. |
 | Scope | No SAAP or selective disclosure. Delegations are version 1 (no named approvers) and revocation is not exposed. |
 

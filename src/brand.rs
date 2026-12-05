@@ -20,5 +20,5 @@ pub const LIMIT_TIMING: &str = "PLP sampling and signing are not yet timing-test
 pub const LIMIT_MEMORY_ONLY: &str =
     "Keys live in server memory only and are lost when the server exits.";
 
-/// Limitation carried by `verify_projection`.
-pub const LIMIT_NO_PLP_PROOF: &str = "The PLP zero-knowledge ownership proof is not produced or checked here: aethel-sdk 0.9.2 does not wrap prove or plp-verify. verify_projection checks the projection's shape, its binding to the context, and an ML-DSA-65 signature over it under the PLP_PRESENT_V1 purpose.";
+/// Limitation carried by `project_identity` and `verify_projection`.
+pub const LIMIT_PLP_PROOF: &str = "The PLP zero-knowledge proof shows that whoever made the projection holds the master secret behind it, at this context. A projection is unlinkable to the identity's public key by design, so the proof alone does not say which public key is behind it. To bind a projection to a public key, also check an ML-DSA-65 signature over it under PLP_PRESENT_V1.";

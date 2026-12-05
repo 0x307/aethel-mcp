@@ -20,7 +20,7 @@ use crate::output::{b64u, done, refuse, unb64u};
 
 /// Pinned crate versions (checked against Cargo.lock by a test).
 pub const CRATE_VERSIONS: &[(&str, &str)] = &[
-    ("aethel-sdk", "0.9.2"),
+    ("aethel-sdk", "0.9.3"),
     ("aethel-core", "0.7.9"),
     ("aethel-auth", "0.4.0"),
     ("pqc-sig", "0.5.3"),
@@ -82,7 +82,7 @@ fn algo_identity() -> Value {
 
 type Res<T> = Result<T, String>;
 /// Projection bytes, tag and salt.
-type ProjectionParts = (Vec<u8>, Vec<u8>, Vec<u8>);
+type ProjectionParts = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 
 fn algo_plp() -> Value {
     json!({
@@ -100,6 +100,8 @@ fn algo_sign() -> Value {
 const PRESENT_PURPOSE: &str = "PLP_PRESENT_V1";
 /// Ring modulus q, for the structural coefficient check.
 const MODULUS_Q: u32 = 8_380_417;
+/// Length of the aethel-plp-1 envelope header: magic (4), version (1), kind (1), body length (4).
+const WIRE_HEADER_LEN: usize = 10;
 
 /// Resolve a registered purpose by constant name or by purpose string.
 /// Anything else is unknown and refused.
@@ -177,11 +179,13 @@ pub struct VerifyProjectionParams {
     pub projection: String,
     /// The context string the projection is claimed to be for (unhashed; the server hashes it).
     pub context: String,
-    /// ML-DSA-65 signature over the projection bytes under purpose PLP_PRESENT_V1, base64url (from sign_with_purpose).
-    pub signature: String,
-    /// Signer's public key as a Multikey (from create_identity). Give this or handle.
+    /// PLP zero-knowledge proof for this projection, base64url (from project_identity). Give this, a signature, or both.
+    pub proof: Option<String>,
+    /// ML-DSA-65 signature over the projection bytes under purpose PLP_PRESENT_V1, base64url (from sign_with_purpose). Give this, a proof, or both.
+    pub signature: Option<String>,
+    /// Signer's public key as a Multikey (from create_identity). Needed with a signature: give this or handle.
     pub public_key: Option<String>,
-    /// Handle to look the public key up from. Give this or public_key.
+    /// Handle to look the public key up from. Needed with a signature: give this or public_key.
     pub handle: Option<String>,
 }
 
@@ -370,7 +374,7 @@ impl Server {
                     {"id": "memory-only", "limitation": LIMIT_MEMORY_ONLY},
                     {"id": "timing", "limitation": LIMIT_TIMING},
                     {"id": "context-hash", "limitation": LIMIT_CONTEXT_HASH},
-                    {"id": "plp-proof", "limitation": LIMIT_NO_PLP_PROOF},
+                    {"id": "plp-proof", "limitation": LIMIT_PLP_PROOF},
                     {"id": "kem", "limitation": "Sealed boxes use X-Wing only. The hybrid v1 KEM is not exposed, and there are no raw encapsulate or decapsulate tools."},
                     {"id": "scope", "limitation": "No SAAP or selective disclosure. No tool accepts a seed, phrase or private key, and none returns one."}
                 ],
@@ -428,17 +432,22 @@ impl Server {
     }
     #[tool(
         name = "project_identity",
-        description = "Project an identity at a context (PLP). The context string is hashed to 32 bytes with a labelled SHA3-256 first. Returns the projection (public) and the context hash. The projection randomness stays inside the component."
+        description = "Project an identity at a context (PLP) and prove it. The context string is hashed to 32 bytes with a labelled SHA3-256 first. Returns the projection and its zero-knowledge ownership proof (both public) and the context hash. The randomness stays inside the component."
     )]
     fn project_identity(&self, Parameters(p): Parameters<ProjectParams>) -> CallToolResult {
         let tool = "project_identity";
-        let limits = [LIMIT_CONTEXT_HASH, LIMIT_TIMING];
+        let limits = [LIMIT_CONTEXT_HASH, LIMIT_PLP_PROOF, LIMIT_TIMING];
         let tau = hash_context(p.context.as_bytes());
         let mut result: Option<Res<ProjectionParts>> = None;
         let found = self.store.with_entry(&p.handle, &mut |e| {
-            result = Some(match e.identity.project_at(&tau) {
-                Ok(pr) => Ok((pr.to_bytes(), pr.tau().to_vec(), pr.salt().to_vec())),
-                Err(err) => Err(format!("projection failed: {err}")),
+            result = Some(match e.identity.project_and_prove_at(&tau) {
+                Ok(pp) => Ok((
+                    pp.projection_bytes().to_vec(),
+                    pp.proof_bytes().to_vec(),
+                    pp.projection().tau().to_vec(),
+                    pp.projection().salt().to_vec(),
+                )),
+                Err(err) => Err(format!("projection or proof failed: {err}")),
             });
         });
         if !found {
@@ -450,16 +459,17 @@ impl Server {
             );
         }
         match result {
-            Some(Ok((bytes, ptau, salt))) => done(
+            Some(Ok((bytes, proof, ptau, salt))) => done(
                 tool,
                 algo_plp(),
                 &limits,
                 json!({
                     "projection": b64u(&bytes),
+                    "proof": b64u(&proof),
                     "context_hash": hex(&tau),
                     "tau": hex(&ptau),
                     "salt": hex(&salt),
-                    "note": "A fresh projection at the same context has a different salt. To bind a signature to this projection, call sign_with_purpose with purpose PLP_PRESENT_V1 and message_b64u set to the projection.",
+                    "note": "A fresh projection at the same context has a different salt. verify_projection checks the proof. To also bind this projection to the identity's public key, call sign_with_purpose with purpose PLP_PRESENT_V1 and message_b64u set to the projection.",
                 }),
             ),
             Some(Err(e)) => refuse(tool, algo_plp(), &limits, &e),
@@ -518,15 +528,52 @@ impl Server {
 
     #[tool(
         name = "verify_projection",
-        description = "Check a projection against a context and a signature. The context is hashed the same way as in project_identity. Returns valid or invalid with a reason, and which checks ran. The PLP zero-knowledge proof is not checked (see limitations)."
+        description = "Check a projection against a context. Give its PLP zero-knowledge proof (from project_identity), an ML-DSA-65 signature over it under PLP_PRESENT_V1 with the signer's public key or handle, or both. The context is hashed the same way as in project_identity. Returns valid or invalid with a reason, and which checks ran."
     )]
     fn verify_projection(
         &self,
         Parameters(p): Parameters<VerifyProjectionParams>,
     ) -> CallToolResult {
         let tool = "verify_projection";
-        let limits = [LIMIT_CONTEXT_HASH, LIMIT_NO_PLP_PROOF];
-        let verdict = |valid: bool, reason: &str, well_formed: bool, bound: bool, sig_ok: bool| {
+        let limits = [LIMIT_CONTEXT_HASH, LIMIT_PLP_PROOF];
+        let projection = match unb64u(&p.projection) {
+            Ok(b) => b,
+            Err(e) => return refuse(tool, algo_plp(), &limits, &format!("projection: {e}")),
+        };
+        if p.proof.is_none() && p.signature.is_none() {
+            return refuse(
+                tool,
+                algo_plp(),
+                &limits,
+                "give a proof, a signature, or both: with neither there is nothing to check",
+            );
+        }
+        let proof = match p.proof.as_deref().map(unb64u).transpose() {
+            Ok(x) => x,
+            Err(e) => return refuse(tool, algo_plp(), &limits, &format!("proof: {e}")),
+        };
+        let signature = match p.signature.as_deref().map(unb64u).transpose() {
+            Ok(x) => x,
+            Err(e) => return refuse(tool, algo_plp(), &limits, &format!("signature: {e}")),
+        };
+        let pk = if signature.is_some() {
+            match self.resolve_public_key(&p.handle, &p.public_key) {
+                Ok(k) => Some(k),
+                Err(e) => return refuse(tool, algo_plp(), &limits, &e),
+            }
+        } else {
+            None
+        };
+
+        // Each check is None when it did not run, Some(result) when it did.
+        let mut proof_valid: Option<bool> = None;
+        let mut sig_valid: Option<bool> = None;
+        let verdict = |valid: bool,
+                       reason: &str,
+                       well_formed: bool,
+                       bound: bool,
+                       proof_valid: Option<bool>,
+                       sig_valid: Option<bool>| {
             done(
                 tool,
                 algo_plp(),
@@ -537,58 +584,80 @@ impl Server {
                     "checks": {
                         "well_formed": well_formed,
                         "context_bound": bound,
-                        "signature_valid": sig_ok,
-                        "plp_proof_checked": false,
+                        "plp_proof_checked": proof_valid.is_some(),
+                        "plp_proof_valid": proof_valid,
+                        "signature_checked": sig_valid.is_some(),
+                        "signature_valid": sig_valid,
                     },
                 }),
             )
         };
-        let projection = match unb64u(&p.projection) {
-            Ok(b) => b,
-            Err(e) => return refuse(tool, algo_plp(), &limits, &format!("projection: {e}")),
-        };
-        let signature = match unb64u(&p.signature) {
-            Ok(b) => b,
-            Err(e) => return refuse(tool, algo_plp(), &limits, &format!("signature: {e}")),
-        };
-        let pk = match self.resolve_public_key(&p.handle, &p.public_key) {
-            Ok(k) => k,
-            Err(e) => return refuse(tool, algo_plp(), &limits, &e),
-        };
-        let expected = aethel_sdk::identity::PROJECTION_COEFFICIENTS * 4 + 64;
-        let well_formed = projection.len() == expected
-            && projection[64..]
+
+        // aethel-plp-1 wire form: a 10-byte header, then tau, salt and the
+        // coefficients. aethel-core's decoder checks the header and lengths;
+        // the coefficient range check is ours.
+        let expected_body = aethel_sdk::identity::PROJECTION_COEFFICIENTS * 4 + 64;
+        let decoded = aethel_core::wire::decode_projection(&projection).ok();
+        let well_formed = decoded.is_some()
+            && projection.len() == WIRE_HEADER_LEN + expected_body
+            && projection[WIRE_HEADER_LEN + 64..]
                 .chunks_exact(4)
                 .all(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]) < MODULUS_Q);
-        if !well_formed {
+        let Some(decoded) = decoded.filter(|_| well_formed) else {
             return verdict(
                 false,
-                "projection is not a well-formed aethel projection encoding",
+                "projection is not a well-formed aethel-plp-1 projection (use the projection from project_identity)",
                 false,
                 false,
-                false,
+                None,
+                None,
             );
-        }
+        };
         let tau = hash_context(p.context.as_bytes());
-        let bound = projection[..32] == tau;
+        let bound = decoded.tau[..] == tau[..];
         if !bound {
             return verdict(
                 false,
                 "context mismatch: the projection is bound to a different context",
                 true,
                 false,
-                false,
+                None,
+                None,
             );
         }
-        let purpose = match resolve_purpose(PRESENT_PURPOSE) {
-            Ok(x) => x,
-            Err(e) => return refuse(tool, algo_plp(), &limits, &e),
-        };
-        match aethel_sdk::verify_with_purpose(&pk, &purpose, &projection, &signature) {
-            Ok(true) => verdict(true, "projection is well formed, bound to this context, and signed by this key under PLP_PRESENT_V1", true, true, true),
-            Ok(false) => verdict(false, "signature does not verify for this key, projection and purpose", true, true, false),
-            Err(e) => refuse(tool, algo_plp(), &limits, &format!("signature could not be checked: {e}")),
+        if let Some(proof) = &proof {
+            match aethel_sdk::verify_projection_proof(&projection, proof, &tau) {
+                Ok(v) => proof_valid = Some(v),
+                Err(_) => proof_valid = Some(false),
+            }
         }
+        if let (Some(sig), Some(pk)) = (&signature, &pk) {
+            let purpose = match resolve_purpose(PRESENT_PURPOSE) {
+                Ok(x) => x,
+                Err(e) => return refuse(tool, algo_plp(), &limits, &e),
+            };
+            match aethel_sdk::verify_with_purpose(pk, &purpose, &projection, sig) {
+                Ok(v) => sig_valid = Some(v),
+                Err(e) => {
+                    return refuse(
+                        tool,
+                        algo_plp(),
+                        &limits,
+                        &format!("signature could not be checked: {e}"),
+                    )
+                }
+            }
+        }
+        let all_ran_passed = proof_valid.unwrap_or(true) && sig_valid.unwrap_or(true);
+        let reason = match (proof_valid, sig_valid) {
+            (Some(true), Some(true)) => "projection is well formed and bound to this context; the zero-knowledge proof verifies, and the signature under PLP_PRESENT_V1 verifies for this key",
+            (Some(true), None) => "projection is well formed and bound to this context, and the zero-knowledge proof verifies. No signature was given, so this does not say which public key is behind it",
+            (None, Some(true)) => "projection is well formed, bound to this context, and signed by this key under PLP_PRESENT_V1. No proof was given, so ownership of the projection was not proven",
+            (Some(false), _) => "the zero-knowledge proof does not verify for this projection and context",
+            (_, Some(false)) => "signature does not verify for this key, projection and purpose",
+            (None, None) => "nothing was checked",
+        };
+        verdict(all_ran_passed, reason, true, true, proof_valid, sig_valid)
     }
     #[tool(
         name = "sealed_box_encrypt",

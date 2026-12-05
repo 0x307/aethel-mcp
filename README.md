@@ -6,7 +6,7 @@ A local MCP server that lets developers try the published 0x307 crates from insi
 
 Use it on a development machine with test keys. It is a way to try the crates, not a place to keep real keys.
 
-`aethel-mcp` is a working name. The name lives in `Cargo.toml` (package and binary), `plugin/0x307/.mcp.json`, `npm/` (the `@0x307/aethel-mcp` launcher and its four platform packages) and this file.
+`aethel-mcp` is a working name. The name lives in `Cargo.toml` (package and binary), `plugin/0x307/.mcp.json`, `npm/` (the `@0x307/aethel-mcp` launcher and its platform packages) and this file.
 
 ## Keys last only while the server runs
 
@@ -24,24 +24,40 @@ Tools take and return an opaque handle (for example `key-3f9a1c0b7d42`) plus pub
 
 ## Install
 
-1. Add the plugin folder as a local marketplace and install the plugin. npx is the default way the plugin runs the server, so there is no separate install step (it needs Node.js 18 or newer):
+> **npm status (5 December 2026):** the npm packages are not published yet. They are planned for 8 December 2026. Until then the Claude plugin, which runs the server with `npx`, can't start it. Use a prebuilt binary or `cargo install` below.
+
+### Prebuilt binary (Windows x64, Linux x64)
+
+1. Download the file for your platform and `SHA256SUMS` from the [v0.1.0 release](https://github.com/0x307/aethel-mcp/releases/tag/v0.1.0), and check the file against `SHA256SUMS`. On Linux, `chmod +x` it.
+2. Add it to Claude Code:
 
    ```
-   claude plugin marketplace add ./plugin
-   claude plugin install 0x307@0x307-plugins
+   claude mcp add 0x307 -- <path to the binary>
    ```
 
-2. In a session, ask Claude to call `identity_info`.
+3. In a session, ask Claude to call `identity_info`.
 
-### From source
+Other MCP clients take the same binary as a stdio server with no arguments.
 
-To run a build of your own instead of the npm package, install the server (needs Rust 1.95 or newer, because aethel-sdk embeds a WebAssembly runtime):
+### From crates.io
+
+Needs Rust 1.95 or newer, because aethel-sdk embeds a WebAssembly runtime. This is also the route for macOS until there is a macOS binary.
 
 ```
 cargo install aethel-mcp
+claude mcp add 0x307 -- aethel-mcp
 ```
 
-Until it is published, from a checkout: `cargo install --path .`. Then change `plugin/0x307/.mcp.json` to `"command": "aethel-mcp"` with `"args": []`, so Claude runs the binary on your `PATH` (`~/.cargo/bin`).
+### Claude plugin (needs the npm packages)
+
+The plugin runs the server with `npx -y @0x307/aethel-mcp@0.1.0`, so there is no separate install step (it needs Node.js 18 or newer). From a clone of this repository, add the plugin folder as a local marketplace and install the plugin:
+
+```
+claude plugin marketplace add ./plugin
+claude plugin install 0x307@0x307-plugins
+```
+
+To have the plugin run a binary you installed instead, change `plugin/0x307/.mcp.json` to `"command": "aethel-mcp"` with `"args": []`, so Claude runs the binary on your `PATH` (`~/.cargo/bin`).
 
 ## Example prompts
 

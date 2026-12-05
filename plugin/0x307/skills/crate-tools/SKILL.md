@@ -17,8 +17,9 @@ These tools run a local server (`aethel-mcp`, launched with npx) over the publis
 
 - Keys are held by the server, in memory only, and are lost when it exits. Tools take and return handles and public material. Never ask the user to paste a seed, phrase or private key, and never try to read one out.
 - Use test keys on a development machine. Do not use these tools for real funds, real credentials or production systems.
+- Pass values between tools by reference. `project_identity` returns `projection_ref` and `proof_ref`, and `sign_with_purpose` returns `signature_ref`. Give those to `sign_with_purpose` (`message_ref`) and `verify_projection` (`projection_ref`, `proof_ref`, `signature_ref`) instead of copying the long base64url values, which are thousands of characters and easy to corrupt. The base64url values are for sending to someone else.
 - Contexts are hashed to 32 bytes by the server before use. Say so if the user asks why a context looks different.
-- `verify_projection` does not check the PLP zero-knowledge proof. Its result lists the checks that ran.
+- `project_identity` returns a projection and its zero-knowledge proof. `verify_projection` checks the proof, a `PLP_PRESENT_V1` signature over the projection, or both, and its result lists the checks that ran. The proof alone does not say which public key is behind a projection; the signature does.
 
 ## The label
 

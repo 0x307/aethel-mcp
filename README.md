@@ -24,7 +24,13 @@ Tools take and return an opaque handle (for example `key-3f9a1c0b7d42`) plus pub
 
 ## Install
 
-> **npm status (5 December 2026):** the npm packages are not published yet. They are planned for 8 December 2026. Until then the Claude plugin, which runs the server with `npx`, can't start it. Use a prebuilt binary or `cargo install` below.
+### npm (one line, Node.js 18 or newer)
+
+```
+claude mcp add 0x307 -- npx -y @0x307/aethel-mcp@0.2.0
+```
+
+npm installs the launcher and the binary for your platform (Windows x64 or Linux x64) the first time it runs. In a session, ask Claude to call `identity_info`.
 
 ### Prebuilt binary (Windows x64, Linux x64)
 
@@ -48,7 +54,7 @@ cargo install aethel-mcp
 claude mcp add 0x307 -- aethel-mcp
 ```
 
-### Claude plugin (needs the npm packages)
+### Claude plugin
 
 The plugin runs the server with `npx -y @0x307/aethel-mcp@0.2.0`, so there is no separate install step (it needs Node.js 18 or newer). From a clone of this repository, add the plugin folder as a local marketplace and install the plugin:
 

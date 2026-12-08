@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The crate version in Cargo.toml is the one source of truth. This checks that
 // every npm package, every pinned optional dependency, the plugin manifest and
-// the plugin's npx pin agree with it, and that the launcher's platform table
+// the plugin's npx pin and lockfile agree with it, and that the launcher's platform table
 // matches the platform packages. Exit 1 on any disagreement.
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -52,6 +52,17 @@ const mcp = json("plugin/0x307/.mcp.json");
 const s = mcp.mcpServers?.["0x307"];
 expect("plugin .mcp.json command", s?.command, "npx");
 expect("plugin .mcp.json args", JSON.stringify(s?.args), JSON.stringify(["-y", `@0x307/aethel-mcp@${version}`]));
+
+// The plugin's package.json and lockfile let the directory check what npx runs.
+const pluginPkg = json("plugin/0x307/package.json");
+expect("plugin package.json dependency", pluginPkg.dependencies?.["@0x307/aethel-mcp"]);
+const lock = json("plugin/0x307/package-lock.json");
+expect("plugin lockfile root dependency", lock.packages?.[""]?.dependencies?.["@0x307/aethel-mcp"]);
+const locked = (name) => lock.packages?.[`node_modules/${name}`];
+for (const name of [main.name, ...Object.keys(deps)]) {
+  if (!locked(name)?.integrity) problems.push(`plugin lockfile has no integrity hash for ${name}`);
+  expect(`plugin lockfile ${name}`, locked(name)?.version);
+}
 
 const server = json("server.json");
 expect("server.json version", server.version);

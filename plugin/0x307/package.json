@@ -1,0 +1,9 @@
+{
+  "name": "0x307-claude-plugin",
+  "private": true,
+  "description": "Pins the MCP server this plugin launches with npx, so its lockfile records the exact packages and their hashes. Nothing here is installed by the plugin.",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@0x307/aethel-mcp": "0.2.0"
+  }
+}

@@ -6,3 +6,4 @@
 /npm/aethel-mcp/LICENSE
 /npm/**/node_modules/
 *.tgz
+/plugin/**/node_modules/

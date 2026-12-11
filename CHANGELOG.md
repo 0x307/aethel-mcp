@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-11
 
 Moves to aethel-sdk 0.10.0 (aethel-core 0.8.0), aethel-auth 0.5.0 and pqc-kem 0.4.0.
 

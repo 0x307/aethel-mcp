@@ -1,6 +1,6 @@
 {
   "name": "@0x307/aethel-mcp-linux-x64",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Prebuilt aethel-mcp binary for Linux x64 (glibc). Install @0x307/aethel-mcp instead; this package is its platform binary. Development use only.",
   "license": "Apache-2.0",
   "homepage": "https://0x307.com/crates",

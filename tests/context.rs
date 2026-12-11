@@ -1,11 +1,12 @@
-//! The context rule, through the tools, with a positive control that shows the
-//! unhashed path really does conflate the contexts.
+//! The context rule, through the tools. The server hands the context string's
+//! bytes to the library unchanged, so these check two things: contexts that
+//! aethel-core 0.7 conflated stay apart, and a developer's own code can verify
+//! what the tools produce with the same string.
 
 mod common;
-use aethel_core::signing::Identity as CoreIdentity;
-use aethel_core::wire;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use common::*;
-use rand_core::{OsRng, RngCore};
 use serde_json::json;
 
 fn long_pair() -> (String, String) {
@@ -31,11 +32,8 @@ fn tools_reject(a: &str, b: &str) {
         .to_string();
     let pa = s.data("project_identity", json!({"handle": handle, "context": a}));
     let pb = s.data("project_identity", json!({"handle": handle, "context": b}));
-    assert_ne!(
-        pa["context_hash"], pb["context_hash"],
-        "hashed contexts must differ"
-    );
-    assert_ne!(pa["tau"], pb["tau"]);
+    assert!(pa["tau"].is_string() && pb["tau"].is_string());
+    assert_ne!(pa["tau"], pb["tau"], "context tags must differ");
     let projection = pa["projection"].as_str().unwrap();
     let sig = s.data(
         "sign_with_purpose",
@@ -75,52 +73,33 @@ fn trailing_nul_is_a_different_context_through_the_tools() {
     tools_reject(&a, &b);
 }
 
-/// Positive control: the same pairs passed unhashed straight to aethel-core
-/// verify as the same context. If aethel-core ever stops conflating them this
-/// fails, which is the signal that the wrapper hash can be revisited.
-fn core_conflates(a: &str, b: &str) -> bool {
-    let mut entropy = [0u8; 32];
-    OsRng.fill_bytes(&mut entropy);
-    let id = CoreIdentity::generate(&entropy).unwrap();
-    let mut rho = [0u8; 32];
-    OsRng.fill_bytes(&mut rho);
-    let projection = id.project_at_context(a.as_bytes(), &rho).unwrap();
-    let proof = id.prove(a.as_bytes(), &rho).unwrap();
-    let pb = wire::encode_projection(&projection);
-    let proofb = wire::encode_proof(&proof);
-    assert!(
-        wire::verify_projection(&pb, &proofb, a.as_bytes()).unwrap(),
-        "control sanity: own context verifies"
-    );
-    wire::verify_projection(&pb, &proofb, b.as_bytes()).unwrap()
-}
-
+/// Interop: the library, given the plain string, accepts the tool's proof. A
+/// server that transformed the context first would fail the positive case.
 #[test]
-fn positive_control_unhashed_core_conflates_the_pairs() {
+fn the_sdk_verifies_a_tool_proof_with_the_plain_context() {
+    let mut s = Session::start();
+    let id = s.data("create_identity", json!({}));
+    let handle = id["handle"].as_str().unwrap().to_string();
+    let long = "x".repeat(10_000);
     let (a, b) = long_pair();
-    assert!(
-        core_conflates(&a, &b),
-        "aethel-core no longer conflates contexts sharing 32 bytes"
-    );
-    let (a, b) = nul_pair();
-    assert!(
-        core_conflates(&a, &b),
-        "aethel-core no longer conflates a context and its NUL-padded form"
-    );
-}
-
-/// The same conflation is visible one level up, in the SDK the tools use.
-#[test]
-fn positive_control_unhashed_sdk_gives_the_same_tag() {
-    let mut id = aethel_sdk::Identity::generate().unwrap();
-    let (a, b) = long_pair();
-    assert_eq!(
-        id.project_at(a.as_bytes()).unwrap().tau(),
-        id.project_at(b.as_bytes()).unwrap().tau()
-    );
-    let (a, b) = nul_pair();
-    assert_eq!(
-        id.project_at(a.as_bytes()).unwrap().tau(),
-        id.project_at(b.as_bytes()).unwrap().tau()
-    );
+    for context in ["shop.example/checkout", "", long.as_str(), a.as_str()] {
+        let p = s.data(
+            "project_identity",
+            json!({"handle": handle, "context": context}),
+        );
+        let decode = |k: &str| URL_SAFE_NO_PAD.decode(p[k].as_str().expect(k)).unwrap();
+        let (projection, proof) = (decode("projection"), decode("proof"));
+        let verify =
+            |c: &[u8]| aethel_sdk::verify_projection_proof(&projection, &proof, c).unwrap();
+        assert!(verify(context.as_bytes()), "{context:?}");
+        let other = if context == a {
+            b.clone()
+        } else {
+            format!("{context}\0")
+        };
+        assert!(
+            !verify(other.as_bytes()),
+            "{context:?} accepted as {other:?}"
+        );
+    }
 }

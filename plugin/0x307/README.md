@@ -10,7 +10,7 @@ The tools are cryptography, not cryptocurrency. The plugin has no payments, no w
 
 ## What this plugin runs
 
-- One local program, `aethel-mcp`, started over stdio by Claude with `npx -y @0x307/aethel-mcp@0.2.0`.
+- One local program, `aethel-mcp`, started over stdio by Claude with `npx -y @0x307/aethel-mcp@0.3.0`.
 - npm downloads that exact version, a small launcher plus a prebuilt binary for your platform (Windows x64 or Linux x64; macOS binaries are not published yet, see Platforms), the first time it runs. After that it runs from npm's cache.
 - The server makes no network requests of its own. It does not phone home, collect telemetry or fetch instructions. The only download is the one npm makes to install the package.
 - Keys are created and held in the server's memory only. Nothing is written to disk, and every key is gone when the server exits.

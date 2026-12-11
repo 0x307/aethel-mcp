@@ -1,7 +1,7 @@
 {
   "name": "0x307",
   "displayName": "0x307",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Try the published 0x307 post-quantum crates from inside Claude: identities, projections, signatures, sealed boxes and delegation. Development use only.",
   "author": {
     "name": "0x307"

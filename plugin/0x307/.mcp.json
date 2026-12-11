@@ -2,7 +2,7 @@
   "mcpServers": {
     "0x307": {
       "command": "npx",
-      "args": ["-y", "@0x307/aethel-mcp@0.2.0"]
+      "args": ["-y", "@0x307/aethel-mcp@0.3.0"]
     }
   }
 }

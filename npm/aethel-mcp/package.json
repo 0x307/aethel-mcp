@@ -1,6 +1,6 @@
 {
   "name": "@0x307/aethel-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "mcpName": "com.0x307/aethel-mcp",
   "description": "Local MCP server that lets developers try the published 0x307 crates from inside Claude. Development use only.",
   "license": "Apache-2.0",
@@ -27,8 +27,8 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "@0x307/aethel-mcp-win32-x64": "0.2.0",
-    "@0x307/aethel-mcp-linux-x64": "0.2.0"
+    "@0x307/aethel-mcp-win32-x64": "0.3.0",
+    "@0x307/aethel-mcp-linux-x64": "0.3.0"
   },
   "publishConfig": {
     "access": "public"

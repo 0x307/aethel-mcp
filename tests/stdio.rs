@@ -56,9 +56,6 @@ fn projection_round_trip() {
     assert_labelled(&proj);
     assert!(proj["limitations"]
         .to_string()
-        .contains("hashed to 32 bytes"));
-    assert!(proj["limitations"]
-        .to_string()
         .contains("not yet timing-tested"));
     let projection = proj["projection"].as_str().unwrap().to_string();
 
@@ -292,4 +289,46 @@ fn base64_decode(s: &str) -> Vec<u8> {
 fn base64_encode(b: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
+}
+
+/// A delegation the tool issues is a real aethel-auth delegation: the library
+/// accepts it from public data, and the same call that requires hybrid
+/// signatures refuses it.
+#[test]
+fn a_tool_delegation_verifies_with_aethel_auth_directly() {
+    use base64::Engine;
+    let mut s = Session::start();
+    let owner = s.data("create_identity", json!({}));
+    let agent = s.data("create_identity", json!({}));
+    let d = s.data(
+        "delegate",
+        json!({"owner_handle": owner["handle"], "agent_handle": agent["handle"],
+               "audience": "https://seller.example", "actions": ["transfer"]}),
+    );
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(d["delegation"].as_str().unwrap())
+        .unwrap();
+    let delegation = aethel_auth::Delegation::from_bytes(&bytes).unwrap();
+    let none: Vec<Vec<u8>> = Vec::new();
+    let no_ids: Vec<[u8; 32]> = Vec::new();
+    let check = |require_hybrid: bool| {
+        aethel_auth::authorise(
+            &delegation,
+            b"https://seller.example",
+            std::slice::from_ref(&delegation.principal_key),
+            &none,
+            &no_ids,
+            &delegation.delegate_key,
+            b"transfer",
+            None,
+            delegation.not_before,
+            require_hybrid,
+        )
+        .map(|_| ())
+    };
+    assert_eq!(check(false), Ok(()));
+    assert_eq!(
+        check(true),
+        Err(aethel_auth::AuthError::AlgorithmNotAccepted)
+    );
 }

@@ -1,8 +1,8 @@
 [package]
 name = "aethel-mcp"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
-# aethel-sdk 0.9.3 declares 1.95 (wasmtime). rmcp's own floor is lower, so the SDK sets this.
+# aethel-sdk 0.10.0 declares 1.95 (wasmtime). rmcp's own floor is lower, so the SDK sets this.
 rust-version = "1.95"
 description = "Local MCP server that lets developers try the published 0x307 crates from inside Claude. Development use only."
 license = "Apache-2.0"
@@ -34,12 +34,12 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Identity, signing, projection: the SDK's embedded, hash-checked aethel:core component.
-aethel-sdk = "0.9.3"
+aethel-sdk = "0.10.0"
 # Delegation statements. Native Rust (no component exists for it).
-aethel-auth = "0.4.0"
+aethel-auth = "0.5.0"
 # Sealed box on X-Wing.
-pqc-kem = { version = "0.3.3", features = ["aead-wrap"] }
-# Labelled context hash (already in the tree through aethel-auth).
+pqc-kem = { version = "0.4.0", features = ["aead-wrap", "hybrid"] }
+# Key fingerprints (already in the tree through aethel-auth).
 sha3 = "0.10"
 zeroize = "1"
 rand_core = { version = "0.6", features = ["getrandom"] }
@@ -47,6 +47,6 @@ base64 = "0.22"
 
 # Decodes the aethel-plp-1 projection wire form for verify_projection's shape check.
 # Already in the tree through aethel-auth; also the unhashed positive control in tests.
-aethel-core = "0.7.9"
+aethel-core = "0.8.0"
 
 [dev-dependencies]

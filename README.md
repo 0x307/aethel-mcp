@@ -16,7 +16,7 @@ Tools take and return an opaque handle (for example `key-3f9a1c0b7d42`) plus pub
 
 ## What this plugin runs
 
-- One local program, `aethel-mcp`, started over stdio by Claude with `npx -y @0x307/aethel-mcp@0.2.0`.
+- One local program, `aethel-mcp`, started over stdio by Claude with `npx -y @0x307/aethel-mcp@0.3.0`.
 - npm downloads that exact version, a small launcher plus a prebuilt binary for your platform (Windows x64 or Linux x64; macOS binaries are not published yet, see Platforms), the first time it runs.
 - The server makes no network requests of its own. The only download is the one npm makes to install the package.
 - Keys are in memory only, and nothing leaves your machine.
@@ -27,7 +27,7 @@ Tools take and return an opaque handle (for example `key-3f9a1c0b7d42`) plus pub
 ### npm (one line, Node.js 18 or newer)
 
 ```
-claude mcp add 0x307 -- npx -y @0x307/aethel-mcp@0.2.0
+claude mcp add 0x307 -- npx -y @0x307/aethel-mcp@0.3.0
 ```
 
 npm installs the launcher and the binary for your platform (Windows x64 or Linux x64) the first time it runs. In a session, ask Claude to call `identity_info`.
@@ -56,7 +56,7 @@ claude mcp add 0x307 -- aethel-mcp
 
 ### Claude plugin
 
-The plugin runs the server with `npx -y @0x307/aethel-mcp@0.2.0`, so there is no separate install step (it needs Node.js 18 or newer). From a clone of this repository, add the plugin folder as a local marketplace and install the plugin:
+The plugin runs the server with `npx -y @0x307/aethel-mcp@0.3.0`, so there is no separate install step (it needs Node.js 18 or newer). From a clone of this repository, add the plugin folder as a local marketplace and install the plugin:
 
 ```
 claude plugin marketplace add ./plugin
@@ -83,7 +83,7 @@ To have the plugin run a binary you installed instead, change `plugin/0x307/.mcp
 |---|---|---|---|
 | `identity_info` | aethel-sdk artifact check, all crates | nothing | versions, algorithms, component SHA-256 (declared and computed), purposes, context rule, limitations |
 | `create_identity` | aethel-sdk `Identity::generate` (ML-DSA-65 and PLP seed inside the embedded component); pqc-kem `XWingKeypair` | nothing | handle, public key (Multikey), fingerprint, X-Wing public key |
-| `project_identity` | aethel-sdk `Identity::project_and_prove_at` (PLP projection and zero-knowledge ownership proof) | handle, context | projection (`aethel-plp-1` wire form), proof, context hash, tau, salt |
+| `project_identity` | aethel-sdk `Identity::project_and_prove_at` (PLP projection and zero-knowledge ownership proof) | handle, context | projection (`aethel-plp-2` wire form), proof, tau, salt |
 | `sign_with_purpose` | aethel-sdk `Identity::sign_with_purpose` (ML-DSA-65, FIPS 204 context) | handle, purpose, message | signature |
 | `verify_projection` | aethel-sdk `verify_projection_proof` (PLP) and/or `verify_with_purpose` (ML-DSA-65), plus a shape and context-binding check | projection, context, and a proof, a signature with a public key or handle, or both | valid or invalid, reason, checks that ran |
 | `sealed_box_encrypt` | pqc-kem `aead_wrap::seal_xwing` (X-Wing, XChaCha20-Poly1305) | recipient handle or X-Wing public key, message | sealed box |
@@ -101,14 +101,14 @@ Identity, projection and signing run inside the pinned aethel:core component emb
 |---|---|
 | Memory only | Keys are lost when the server exits. |
 | Timing | PLP sampling and signing are not yet timing-tested; use on development machines with test keys. |
-| Context hashing | A context is hashed to 32 bytes with SHA3-256 under the label `0x307-mcp/context/v1` before it reaches aethel-core, because aethel-core 0.7.x truncates or zero-pads contexts to 32 bytes. Contexts that share their first 32 bytes, or differ by trailing zeros, would otherwise be the same context. |
+| Contexts | The context string's bytes reach the library unchanged. aethel-core hashes all of them into the 32-byte context tag, so your own code can verify a projection with the same string. Projections and proofs from 0.2.0 and earlier do not verify in 0.3.0. |
 | What the proof says | The PLP zero-knowledge proof shows that whoever made the projection holds the master secret behind it, at this context. A projection is unlinkable to the identity's public key by design, so the proof alone does not say which public key is behind it. To bind a projection to a public key, also check an ML-DSA-65 signature over it under `PLP_PRESENT_V1`. |
 | KEM | Sealed boxes use X-Wing only. There is no hybrid v1 KEM and no raw encapsulate or decapsulate tool. |
 | Scope | No SAAP or selective disclosure. Delegations are version 1 (no named approvers) and revocation is not exposed. |
 
 ## Tests and checks
 
-`cargo test` spawns the built binary and speaks MCP over stdio. It covers a round trip through every tool, a no-secrets scan of every output (with a planted leak the scanner must catch), the context-hash rule (with an unhashed aethel-core control), and the label on every result. The debug-only test hooks are compiled out of release builds. Set `AETHEL_MCP_BIN` to run the suite against another binary, such as one installed with `cargo install`.
+`cargo test` spawns the built binary and speaks MCP over stdio. It covers a round trip through every tool, a no-secrets scan of every output (with a planted leak the scanner must catch), the context rule (including that the SDK verifies a tool proof with the same context string), and the label on every result. The debug-only test hooks are compiled out of release builds. Set `AETHEL_MCP_BIN` to run the suite against another binary, such as one installed with `cargo install`.
 
 Also run `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and `cargo deny check`.
 

@@ -4,4 +4,4 @@ A local MCP server that lets developers try the published 0x307 crates from insi
 
 **development use; AI-reviewed, fuzzed, scanned; not a third-party audit**
 
-Use it through the 0x307 Claude plugin, or run `npx -y @0x307/aethel-mcp@0.2.0` as a stdio MCP server. Source, tools and limitations: the repository README. To build from source instead: `cargo install aethel-mcp`.
+Use it through the 0x307 Claude plugin, or run `npx -y @0x307/aethel-mcp@0.3.0` as a stdio MCP server. Source, tools and limitations: the repository README. To build from source instead: `cargo install aethel-mcp`.

@@ -14,18 +14,18 @@ use rmcp::{
 use serde_json::{json, Value};
 
 use crate::brand::*;
-use crate::context::{fingerprint, hash_context, hex, CONTEXT_HASH_LABEL};
+use crate::context::{fingerprint, hex};
 use crate::keystore::{KeyEntry, KeyStore};
 use crate::output::{b64u, done, refuse, unb64u};
 use crate::refs::PublicRefs;
 
 /// Pinned crate versions (checked against Cargo.lock by a test).
 pub const CRATE_VERSIONS: &[(&str, &str)] = &[
-    ("aethel-sdk", "0.9.3"),
-    ("aethel-core", "0.7.9"),
-    ("aethel-auth", "0.4.0"),
-    ("pqc-sig", "0.5.3"),
-    ("pqc-kem", "0.3.3"),
+    ("aethel-sdk", "0.10.0"),
+    ("aethel-core", "0.8.0"),
+    ("aethel-auth", "0.5.0"),
+    ("pqc-sig", "0.6.0"),
+    ("pqc-kem", "0.4.0"),
 ];
 
 /// What was learned while loading the embedded component at start.
@@ -78,7 +78,7 @@ fn algo_identity() -> Value {
     json!({
         "signature": "ML-DSA-65 (FIPS 204), run inside the aethel-sdk embedded aethel:core component",
         "projection": "PLP over Module-LWE, AETHEL-SAAP-LEVEL1 (ring Z_q[X]/(X^256+1), q=8380417, k=4)",
-        "kem": "X-Wing (X25519 + ML-KEM-768), pqc-kem 0.3.3",
+        "kem": "X-Wing (X25519 + ML-KEM-768), pqc-kem 0.4.0",
     })
 }
 
@@ -90,7 +90,7 @@ fn algo_plp() -> Value {
     json!({
         "projection": "PLP over Module-LWE, AETHEL-SAAP-LEVEL1 (ring Z_q[X]/(X^256+1), q=8380417, k=4), in the aethel-sdk embedded component",
         "signature": "ML-DSA-65 (FIPS 204), purpose carried as the FIPS 204 context string",
-        "context_hash": format!("SHA3-256 under label \"{CONTEXT_HASH_LABEL}\""),
+        "context": "the context string's bytes, hashed whole into a 32-byte tag by aethel-core",
     })
 }
 
@@ -102,7 +102,7 @@ fn algo_sign() -> Value {
 const PRESENT_PURPOSE: &str = "PLP_PRESENT_V1";
 /// Ring modulus q, for the structural coefficient check.
 const MODULUS_Q: u32 = 8_380_417;
-/// Length of the aethel-plp-1 envelope header: magic (4), version (1), kind (1), body length (4).
+/// Length of the aethel-plp-2 envelope header: magic (4), version (1), kind (1), body length (4).
 const WIRE_HEADER_LEN: usize = 10;
 
 /// Resolve a registered purpose by constant name or by purpose string.
@@ -175,7 +175,7 @@ impl Server {
 pub struct ProjectParams {
     /// Handle returned by create_identity.
     pub handle: String,
-    /// Context string, for example a site or session name. Hashed to 32 bytes before use.
+    /// Context string, for example a site or session name. The library hashes the whole of it.
     pub context: String,
 }
 
@@ -201,7 +201,7 @@ pub struct VerifyProjectionParams {
     pub projection: Option<String>,
     /// projection_ref from project_identity, instead of the projection bytes.
     pub projection_ref: Option<String>,
-    /// The context string the projection is claimed to be for (unhashed; the server hashes it).
+    /// The context string the projection is claimed to be for. Use your own value, not one the sender gave you.
     pub context: String,
     /// PLP zero-knowledge proof for this projection, base64url (from project_identity). Give this, a signature, or both.
     pub proof: Option<String>,
@@ -219,7 +219,7 @@ pub struct VerifyProjectionParams {
 
 fn algo_seal() -> Value {
     json!({
-        "kem": "X-Wing (X25519 + ML-KEM-768), draft-connolly-cfrg-xwing-kem, pqc-kem 0.3.3 (not the hybrid v1 KEM)",
+        "kem": "X-Wing (X25519 + ML-KEM-768), draft-connolly-cfrg-xwing-kem, pqc-kem 0.4.0 (not the hybrid v1 KEM)",
         "aead": "XChaCha20-Poly1305, key from HKDF-SHA256 over the KEM shared secret",
         "construction": "pqc-kem sealed box",
     })
@@ -256,9 +256,9 @@ pub struct OpenParams {
 
 fn algo_delegation() -> Value {
     json!({
-        "delegation": "aethel-auth 0.4.0 delegation v1: bounded authority granted by an owner key to an agent key for one audience",
+        "delegation": "aethel-auth 0.5.0 delegation: bounded authority granted by an owner key to an agent key for one audience",
         "signature": "ML-DSA-65 (FIPS 204), purpose aethel-auth/delegation/v1, signed inside the aethel-sdk embedded component",
-        "verification": "aethel-auth 0.4.0 authorise (native Rust, public data only)",
+        "verification": "aethel-auth 0.5.0 authorise (native Rust, public data only); pure ML-DSA-65, hybrid delegations are refused",
     })
 }
 
@@ -283,6 +283,7 @@ fn auth_reason(e: &aethel_auth::AuthError) -> String {
         E::NotAuthorised => "the delegation was not issued by the owner you named",
         E::Revoked => "the owner or agent key is revoked",
         E::Malformed => "the delegation could not be parsed",
+        E::AlgorithmNotAccepted => "the delegation uses a signature algorithm this server does not accept",
         _ => "refused",
     }
     .to_string()
@@ -344,7 +345,7 @@ impl Server {
 
     #[tool(
         name = "identity_info",
-        description = "Public facts about this server: crate versions, algorithms and parameter sets, the embedded component's declared and computed SHA-256, the purposes accepted, the context-hash rule, and the limitations table. No secrets."
+        description = "Public facts about this server: crate versions, algorithms and parameter sets, the embedded component's declared and computed SHA-256, the purposes accepted, the context rule, and the limitations table. No secrets."
     )]
     fn identity_info(&self, Parameters(_): Parameters<NoParams>) -> CallToolResult {
         let tool = "identity_info";
@@ -395,14 +396,11 @@ impl Server {
                 },
                 "key_persistence": self.store.persistence(),
                 "purposes_accepted": purposes,
-                "context_hash_rule": format!(
-                    "context -> SHA3-256(len(label) as one byte || label || context bytes), label = \"{CONTEXT_HASH_LABEL}\", 32 bytes, applied before the context reaches aethel-core"
-                ),
+                "context_rule": "the context string's bytes reach the library unchanged; aethel-core hashes all of them into the 32-byte tag, so your own code can verify with the same string",
                 "binary_encoding": "binary values are base64url without padding; fingerprints are hex",
                 "limitations_table": [
                     {"id": "memory-only", "limitation": LIMIT_MEMORY_ONLY},
                     {"id": "timing", "limitation": LIMIT_TIMING},
-                    {"id": "context-hash", "limitation": LIMIT_CONTEXT_HASH},
                     {"id": "plp-proof", "limitation": LIMIT_PLP_PROOF},
                     {"id": "kem", "limitation": "Sealed boxes use X-Wing only. The hybrid v1 KEM is not exposed, and there are no raw encapsulate or decapsulate tools."},
                     {"id": "scope", "limitation": "No SAAP or selective disclosure. No tool accepts a seed, phrase or private key, and none returns one."}
@@ -439,7 +437,7 @@ impl Server {
                 )
             }
         };
-        crate::hooks::record_secret(kem.seed().bytes.as_slice());
+        crate::hooks::record_secret(kem.seed().as_bytes());
         let public_key = identity.public_key().to_vec();
         let multikey = identity.public_key_multibase();
         let kem_pk = kem.public_key().0;
@@ -461,15 +459,15 @@ impl Server {
     }
     #[tool(
         name = "project_identity",
-        description = "Project an identity at a context (PLP) and prove it. The context string is hashed to 32 bytes with a labelled SHA3-256 first. Returns the projection and its zero-knowledge ownership proof (both public) and the context hash. The randomness stays inside the component."
+        description = "Project an identity at a context (PLP) and prove it. The whole context string is bound into the projection. Returns the projection and its zero-knowledge ownership proof (both public) and the context tag. The randomness stays inside the component."
     )]
     fn project_identity(&self, Parameters(p): Parameters<ProjectParams>) -> CallToolResult {
         let tool = "project_identity";
-        let limits = [LIMIT_CONTEXT_HASH, LIMIT_PLP_PROOF, LIMIT_TIMING];
-        let tau = hash_context(p.context.as_bytes());
+        let limits = [LIMIT_PLP_PROOF, LIMIT_TIMING];
+        let context = p.context.as_bytes();
         let mut result: Option<Res<ProjectionParts>> = None;
         let found = self.store.with_entry(&p.handle, &mut |e| {
-            result = Some(match e.identity.project_and_prove_at(&tau) {
+            result = Some(match e.identity.project_and_prove_at(context) {
                 Ok(pp) => Ok((
                     pp.projection_bytes().to_vec(),
                     pp.proof_bytes().to_vec(),
@@ -497,7 +495,6 @@ impl Server {
                     "projection_ref": self.refs.put("projection", &bytes),
                     "proof": b64u(&proof),
                     "proof_ref": self.refs.put("proof", &proof),
-                    "context_hash": hex(&tau),
                     "tau": hex(&ptau),
                     "salt": hex(&salt),
                     "note": "A fresh projection at the same context has a different salt. verify_projection checks the proof. To also bind this projection to the identity's public key, call sign_with_purpose with purpose PLP_PRESENT_V1 and message_ref set to projection_ref. Pass the *_ref values between tools instead of copying the long base64url strings.",
@@ -582,14 +579,14 @@ impl Server {
 
     #[tool(
         name = "verify_projection",
-        description = "Check a projection against a context. Give its PLP zero-knowledge proof (from project_identity), an ML-DSA-65 signature over it under PLP_PRESENT_V1 with the signer's public key or handle, or both. The context is hashed the same way as in project_identity. Returns valid or invalid with a reason, and which checks ran."
+        description = "Check a projection against a context. Give its PLP zero-knowledge proof (from project_identity), an ML-DSA-65 signature over it under PLP_PRESENT_V1 with the signer's public key or handle, or both. The context must be the same string given to project_identity. Returns valid or invalid with a reason, and which checks ran."
     )]
     fn verify_projection(
         &self,
         Parameters(p): Parameters<VerifyProjectionParams>,
     ) -> CallToolResult {
         let tool = "verify_projection";
-        let limits = [LIMIT_CONTEXT_HASH, LIMIT_PLP_PROOF];
+        let limits = [LIMIT_PLP_PROOF];
         let projection = match self.value_or_ref("projection", &p.projection, &p.projection_ref) {
             Ok(Some(b)) => b,
             Ok(None) => {
@@ -655,7 +652,7 @@ impl Server {
             )
         };
 
-        // aethel-plp-1 wire form: a 10-byte header, then tau, salt and the
+        // aethel-plp-2 wire form: a 10-byte header, then tau, salt and the
         // coefficients. aethel-core's decoder checks the header and lengths;
         // the coefficient range check is ours.
         let expected_body = aethel_sdk::identity::PROJECTION_COEFFICIENTS * 4 + 64;
@@ -668,15 +665,15 @@ impl Server {
         let Some(decoded) = decoded.filter(|_| well_formed) else {
             return verdict(
                 false,
-                "projection is not a well-formed aethel-plp-1 projection (use the projection from project_identity)",
+                "projection is not a well-formed aethel-plp-2 projection (use the projection from project_identity)",
                 false,
                 false,
                 None,
                 None,
             );
         };
-        let tau = hash_context(p.context.as_bytes());
-        let bound = decoded.tau[..] == tau[..];
+        let context = p.context.as_bytes();
+        let bound = decoded.tau[..] == aethel_core::plp::derive_context_tag(context)[..];
         if !bound {
             return verdict(
                 false,
@@ -688,7 +685,7 @@ impl Server {
             );
         }
         if let Some(proof) = &proof {
-            match aethel_sdk::verify_projection_proof(&projection, proof, &tau) {
+            match aethel_sdk::verify_projection_proof(&projection, proof, context) {
                 Ok(v) => proof_valid = Some(v),
                 Err(_) => proof_valid = Some(false),
             }
@@ -905,6 +902,7 @@ impl Server {
         let mut result: Option<Res<aethel_auth::Delegation>> = None;
         let found = self.store.with_entry(&p.owner_handle, &mut |e| {
             let mut d = aethel_auth::Delegation {
+                alg: aethel_auth::Algorithm::MlDsa65,
                 principal_key: e.identity.public_key().to_vec(),
                 delegate_key: agent_pk.clone(),
                 audience: p.audience.as_bytes().to_vec(),
@@ -1009,6 +1007,8 @@ impl Server {
             p.action.as_bytes(),
             p.amount.map(u128::from),
             p.now_unix.unwrap_or_else(now_unix),
+            // Hybrid is opt-in in aethel-auth; this server issues and takes pure ML-DSA-65.
+            false,
         ) {
             Ok(ob) => verdict(
                 true,

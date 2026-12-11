@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0] - Unreleased
+
+Moves to aethel-sdk 0.10.0 (aethel-core 0.8.0), aethel-auth 0.5.0 and pqc-kem 0.4.0.
+
+### Changed
+
+- **Breaking:** the server no longer pre-hashes the context. The library hashes the whole context, so your own code can verify a projection with the same string. `project_identity` no longer returns `context_hash` (use `tau`), and `identity_info` reports `context_rule` in place of `context_hash_rule`.
+- **Breaking:** projections and proofs are `aethel-plp-2`. Bytes from 0.2.0 and earlier do not verify.
+- **Breaking:** delegations use aethel-auth 0.5.0's signed format. Delegations from 0.2.0 and earlier are refused. Hybrid signatures are not used or accepted.
+
+### Security
+
+- `serde_json` 1.0.154 to 1.0.157 (RUSTSEC-2026-0649, -0650, -0659). 0.2.0 ships the affected version. `serde` leaves the yanked 1.0.229.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

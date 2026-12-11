@@ -10,9 +10,6 @@ pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The exact label every tool result carries.
 pub const LABEL: &str = "development use; AI-reviewed, fuzzed, scanned; not a third-party audit";
 
-/// Limitation carried by `project_identity` and `verify_projection`.
-pub const LIMIT_CONTEXT_HASH: &str = "Contexts are hashed to 32 bytes with SHA3-256 under the label \"0x307-mcp/context/v1\" before they reach aethel-core, because aethel-core 0.7.x truncates or zero-pads contexts to 32 bytes. This is a wrapper-level fix, not a library change.";
-
 /// Limitation carried by `project_identity`, `sign_with_purpose` and `create_identity`.
 pub const LIMIT_TIMING: &str = "PLP sampling and signing are not yet timing-tested; use on development machines with test keys";
 

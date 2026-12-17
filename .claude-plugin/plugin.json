@@ -1,0 +1,19 @@
+{
+  "name": "0x307",
+  "displayName": "0x307",
+  "version": "0.3.0",
+  "description": "Try the published 0x307 post-quantum crates from inside Claude: identities, projections, signatures, sealed boxes and delegation. Development use only.",
+  "author": {
+    "name": "0x307"
+  },
+  "homepage": "https://0x307.com/crates",
+  "repository": "https://github.com/0x307/aethel-mcp",
+  "license": "Apache-2.0",
+  "keywords": ["post-quantum", "identity", "mcp"],
+  "icon": "./plugin/0x307/.claude-plugin/icon.png",
+  "mcpServers": "./plugin/0x307/.mcp.json",
+  "skills": "./plugin/0x307/skills/",
+  "documentationUrl": "https://github.com/0x307/aethel-mcp#readme",
+  "supportUrl": "https://github.com/0x307/aethel-mcp/issues",
+  "privacyPolicyUrl": "https://github.com/0x307/aethel-mcp/blob/main/PRIVACY.md"
+}

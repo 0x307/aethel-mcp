@@ -1,5 +1,7 @@
 # aethel-mcp
 
+Part of the [Hx4 Open-Source Primitives](https://0x307.com/crates), memory-safe Rust and WebAssembly cryptography built by 0x307.
+
 A local MCP server that lets developers try the published 0x307 crates from inside Claude. Claude launches it over stdio and the tools appear in the conversation.
 
 **development use; AI-reviewed, fuzzed, scanned; not a third-party audit**

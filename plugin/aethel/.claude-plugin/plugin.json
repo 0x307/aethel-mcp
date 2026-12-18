@@ -1,0 +1,17 @@
+{
+  "name": "aethel",
+  "displayName": "Aethel crates",
+  "version": "0.1.0",
+  "description": "Helps Claude write Rust against the published 0x307 post-quantum crates: identities, context projections, purpose-bound signatures, sealed boxes and bounded delegation. Guidance only, no server. Development use only.",
+  "author": {
+    "name": "0x307"
+  },
+  "homepage": "https://0x307.com/crates",
+  "repository": "https://github.com/0x307/aethel-mcp",
+  "license": "Apache-2.0",
+  "keywords": ["post-quantum", "identity", "rust"],
+  "icon": "./.claude-plugin/icon.png",
+  "documentationUrl": "https://github.com/0x307/aethel-mcp/tree/main/plugin/aethel#readme",
+  "supportUrl": "https://github.com/0x307/aethel-mcp/issues",
+  "privacyPolicyUrl": "https://github.com/0x307/aethel-mcp/blob/main/PRIVACY.md"
+}

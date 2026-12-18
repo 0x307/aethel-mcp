@@ -18,7 +18,7 @@ Tools take and return an opaque handle (for example `key-3f9a1c0b7d42`) plus pub
 
 ## What this plugin runs
 
-- One local program, `aethel-mcp`, started over stdio by Claude with `npx -y @0x307/aethel-mcp@0.3.0`.
+- One local program, `aethel-mcp`, started over stdio by Claude with `npx -y @0x307/aethel-mcp@0.3.1`.
 - npm downloads that exact version, a small launcher plus a prebuilt binary for your platform (Windows x64 or Linux x64; macOS binaries are not published yet, see Platforms), the first time it runs.
 - The server makes no network requests of its own. The only download is the one npm makes to install the package.
 - Keys are in memory only, and nothing leaves your machine.
@@ -29,7 +29,7 @@ Tools take and return an opaque handle (for example `key-3f9a1c0b7d42`) plus pub
 ### npm (one line, Node.js 18 or newer)
 
 ```
-claude mcp add 0x307 -- npx -y @0x307/aethel-mcp@0.3.0
+claude mcp add 0x307 -- npx -y @0x307/aethel-mcp@0.3.1
 ```
 
 npm installs the launcher and the binary for your platform (Windows x64 or Linux x64) the first time it runs. In a session, ask Claude to call `identity_info`.
@@ -58,7 +58,7 @@ claude mcp add 0x307 -- aethel-mcp
 
 ### Claude plugin
 
-The plugin runs the server with `npx -y @0x307/aethel-mcp@0.3.0`, so there is no separate install step (it needs Node.js 18 or newer). From a clone of this repository, add the plugin folder as a local marketplace and install the plugin:
+The plugin runs the server with `npx -y @0x307/aethel-mcp@0.3.1`, so there is no separate install step (it needs Node.js 18 or newer). From a clone of this repository, add the plugin folder as a local marketplace and install the plugin:
 
 ```
 claude plugin marketplace add ./plugin

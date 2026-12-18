@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.1] - 2026-12-18
+
+### Security
+
+- wasmtime 48.0.11 to 48.0.12 (RUSTSEC-2026-0691, -0692, -0693), through aethel-sdk 0.10.1, which
+  raises its wasmtime floor to 48.0.12. The server runs only the SDK's embedded component, on
+  Cranelift. 0.3.0 binaries ship the affected version.
+
+No change to the tools or their output.
+
 ## [0.3.0] - 2026-12-11
 
 Moves to aethel-sdk 0.10.0 (aethel-core 0.8.0), aethel-auth 0.5.0 and pqc-kem 0.4.0.

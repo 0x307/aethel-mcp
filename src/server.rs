@@ -21,7 +21,7 @@ use crate::refs::PublicRefs;
 
 /// Pinned crate versions (checked against Cargo.lock by a test).
 pub const CRATE_VERSIONS: &[(&str, &str)] = &[
-    ("aethel-sdk", "0.10.0"),
+    ("aethel-sdk", "0.10.1"),
     ("aethel-core", "0.8.0"),
     ("aethel-auth", "0.5.0"),
     ("pqc-sig", "0.6.0"),
